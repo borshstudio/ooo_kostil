@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mdclass:Enum xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="4ecd5d6a-5f04-465b-a5b0-a2299efab350">
+  <producedTypes>
+    <refType typeId="6bc82691-fb31-4176-b911-02f8890e6cc6" valueTypeId="3cccd12e-4510-487a-9eee-aa98ecbe99cd"/>
+    <listType typeId="132954d8-5031-499b-a322-c0776dfc7d38" valueTypeId="2bff6b8a-2a2d-4810-9fd2-2dabc3b7884e"/>
+    <managerType typeId="4f8456d6-511a-489a-a3b3-5fe3270c31dd" valueTypeId="afe7c1c6-632b-423c-a200-08763e3cc78a"/>
+  </producedTypes>
+  <name>ТипОперацииСклада</name>
+  <synonym>
+    <key>ru</key>
+    <value>Тип операции склада</value>
+  </synonym>
+  <quickChoice>true</quickChoice>
+  <choiceMode>BothWays</choiceMode>
+  <enumValues uuid="c6e739bd-879d-4b30-9c4b-68af42792b8e">
+    <name>Перемещение</name>
+    <synonym>
+      <key>ru</key>
+      <value>Перемещение</value>
+    </synonym>
+  </enumValues>
+  <enumValues uuid="e824fbd1-7228-4906-96b4-87bf0ec09dcf">
+    <name>Отбор</name>
+    <synonym>
+      <key>ru</key>
+      <value>Отбор (списание)</value>
+    </synonym>
+  </enumValues>
+  <enumValues uuid="9f3e3c77-13c9-4b9b-a138-4bd6ef913cd0">
+    <name>Поступление</name>
+    <synonym>
+      <key>ru</key>
+      <value>Поступление</value>
+    </synonym>
+  </enumValues>
+</mdclass:Enum>

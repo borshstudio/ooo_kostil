@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mdclass:Catalog xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:core="http://g5.1c.ru/v8/dt/mcore" xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="1f086d64-3da0-4ba9-bf3c-6d41cd3082c0">
+  <producedTypes>
+    <objectType typeId="a57ee2d0-04f8-47b0-97dd-997a0d7eb0a1" valueTypeId="d9b9291f-9dea-43f2-8eb6-ed4b1ea4cd07"/>
+    <refType typeId="d5c62487-7163-49a4-bcca-b3d8cc107e5d" valueTypeId="1ea00040-dd3e-4916-84db-814c3a0d906e"/>
+    <selectionType typeId="23d7630a-5382-4598-beaa-447214dced83" valueTypeId="3d2d7bf8-f9ae-4d4c-83a7-002a01e47a56"/>
+    <listType typeId="ca05c67d-f748-4ad6-b7c3-c4eea15b1416" valueTypeId="22a6eca0-0032-4912-a953-465a65f6ddc0"/>
+    <managerType typeId="e52174bb-df11-4f4e-bc9c-1eab4cbd3d5a" valueTypeId="0c7d07f7-a7a0-4508-a35d-c63f30d126ef"/>
+  </producedTypes>
+  <name>ЗоныХранения</name>
+  <synonym>
+    <key>ru</key>
+    <value>Зоны хранения</value>
+  </synonym>
+  <fullTextSearchOnInputByString>DontUse</fullTextSearchOnInputByString>
+  <createOnInput>Use</createOnInput>
+  <dataLockControlMode>Managed</dataLockControlMode>
+  <fullTextSearch>Use</fullTextSearch>
+  <levelCount>2</levelCount>
+  <foldersOnTop>true</foldersOnTop>
+  <codeLength>50</codeLength>
+  <descriptionLength>120</descriptionLength>
+  <codeType>String</codeType>
+  <codeAllowedLength>Variable</codeAllowedLength>
+  <checkUnique>true</checkUnique>
+  <autonumbering>true</autonumbering>
+  <defaultPresentation>AsDescription</defaultPresentation>
+  <editType>InDialog</editType>
+  <choiceMode>BothWays</choiceMode>
+  <attributes uuid="91cf9a72-e8e8-4df6-ae15-e2494eb89595">
+    <name>Склад</name>
+    <synonym>
+      <key>ru</key>
+      <value>Склад</value>
+    </synonym>
+    <type>
+      <types>CatalogRef.Склады</types>
+    </type>
+    <minValue xsi:type="core:UndefinedValue"/>
+    <maxValue xsi:type="core:UndefinedValue"/>
+    <fillValue xsi:type="core:UndefinedValue"/>
+    <fullTextSearch>Use</fullTextSearch>
+    <dataHistory>Use</dataHistory>
+  </attributes>
+</mdclass:Catalog>
