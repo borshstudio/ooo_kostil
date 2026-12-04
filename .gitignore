@@ -1,0 +1,26 @@
+# Local credentials and 1C databases
+.env
+.env.*
+!.env.example
+*.1CD
+*.1CD.*
+*.dt
+*.log
+
+# Local and generated Flutter files
+.dart_tool/
+.flutter-plugins-dependencies
+build/
+coverage/
+android/local.properties
+.idea/
+*.iml
+.gradle/
+.flutter-plugins
+
+# Platform build products and signing material
+*.apk
+*.aab
+*.jks
+*.keystore
+key.properties
