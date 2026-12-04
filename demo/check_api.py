@@ -49,7 +49,7 @@ class Api:
             content = response.read()
             check(
                 response.status in status if isinstance(status, tuple) else response.status == status,
-                f"{request.method} {path}: ожидался статус {status}, получен {response.status}: {content[:240]!r}",
+                f"{request.get_method()} {path}: ожидался статус {status}, получен {response.status}: {content[:240]!r}",
             )
             if not role:
                 return response.status

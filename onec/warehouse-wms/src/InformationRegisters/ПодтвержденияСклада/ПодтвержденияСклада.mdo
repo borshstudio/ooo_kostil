@@ -13,6 +13,10 @@
   <useStandardCommands>true</useStandardCommands>
   <editType>InDialog</editType>
   <dataLockControlMode>Managed</dataLockControlMode>
+  <listPresentation>
+    <key>ru</key>
+    <value>Подтверждения склада</value>
+  </listPresentation>
   <resources uuid="0343efe6-6926-4638-85d1-389eedc5574f">
     <name>Отпечаток</name>
     <type>
