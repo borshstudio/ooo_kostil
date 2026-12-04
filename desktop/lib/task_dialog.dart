@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'operator_placement.dart';
+import 'placement_planner.dart';
 import 'warehouse.dart';
 import 'warehouse_api.dart';
 
@@ -28,6 +30,7 @@ class _TaskDialogState extends State<TaskDialog> {
   final _form = GlobalKey<FormState>();
   final _quantity = TextEditingController();
   final _sourceField = GlobalKey<FormFieldState<String>>();
+  final _destinationField = GlobalKey<FormFieldState<String>>();
   OperationType _type = OperationType.putaway;
   String? _productId;
   String? _from;
@@ -292,8 +295,29 @@ class _TaskDialogState extends State<TaskDialog> {
                     ],
                     if (_type.requiresTo) ...[
                       const SizedBox(height: 14),
-                      _address('Куда', _to, (value) => _to = value),
+                      _address(
+                        'Куда',
+                        _to,
+                        (value) => _to = value,
+                        key: _destinationField,
+                      ),
                     ],
+                    if (_type == OperationType.putaway &&
+                        matchesOrganizerLayout(widget.cells) &&
+                        _productId != null &&
+                        (int.tryParse(_quantity.text) ?? 0) > 0 &&
+                        (int.tryParse(_quantity.text) ?? 0) <=
+                            maxPlannedQuantity)
+                      _PlacementSuggestion(
+                        key: ValueKey((_productId, _quantity.text)),
+                        api: widget.api,
+                        products: products,
+                        productId: _productId!,
+                        quantity: int.parse(_quantity.text),
+                        enabled: !_sending && !_submissionUncertain,
+                        onApply: (address) =>
+                            _destinationField.currentState?.didChange(address),
+                      ),
                     if (_type.requiresFrom) _stockSuggestion(),
                     if (_error case final error?) ...[
                       const SizedBox(height: 14),
@@ -333,5 +357,90 @@ class _TaskDialogState extends State<TaskDialog> {
           ),
       ],
     ),
+  );
+}
+
+class _PlacementSuggestion extends StatefulWidget {
+  const _PlacementSuggestion({
+    super.key,
+    required this.api,
+    required this.products,
+    required this.productId,
+    required this.quantity,
+    required this.enabled,
+    required this.onApply,
+  });
+  final WarehouseApi api;
+  final List<Product> products;
+  final String productId;
+  final int quantity;
+  final bool enabled;
+  final ValueChanged<String> onApply;
+  @override
+  State<_PlacementSuggestion> createState() => _PlacementSuggestionState();
+}
+
+class _PlacementSuggestionState extends State<_PlacementSuggestion> {
+  Future<({PlacementAdvice plan, String basis})?>? _calculation;
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _calculation,
+    builder: (context, snapshot) {
+      final waiting = snapshot.connectionState == ConnectionState.waiting;
+      final result = snapshot.data;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextButton.icon(
+            icon: const Icon(Icons.lightbulb_outline),
+            label: Text(
+              waiting ? 'Сверяем остатки…' : 'Подобрать по схеме организаторов',
+            ),
+            onPressed: !widget.enabled || waiting
+                ? null
+                : () {
+                    final product = widget.products.firstWhere(
+                      (p) => p.id == widget.productId,
+                    );
+                    final calculation = suggestOperatorPlacement(
+                      widget.api,
+                      product,
+                      widget.quantity,
+                      uniqueName:
+                          widget.products
+                              .where((p) => p.name == product.name)
+                              .length ==
+                          1,
+                    );
+                    setState(() {
+                      _calculation = calculation;
+                    });
+                  },
+          ),
+          if (!waiting && snapshot.hasError)
+            const Text(
+              'Не удалось сверить данные склада. Можно повторить расчёт.',
+            ),
+          if (snapshot.connectionState == ConnectionState.done &&
+              !snapshot.hasError &&
+              result == null)
+            const Text('Партия целиком не помещается ни по одному адресу.'),
+          if (!waiting && result != null) ...[
+            Text(
+              '${result.basis} Профиль организаторов: 100 шт. на ячейку, один уровень. '
+              'Оценка посещений: ${result.plan.visits}, невыполнимых заданий: ${result.plan.missed}.',
+            ),
+            Text(result.plan.comparison),
+            OutlinedButton(
+              onPressed: widget.enabled
+                  ? () => widget.onApply(result.plan.moves.single.address)
+                  : null,
+              child: Text('Выбрать ${result.plan.moves.single.address}'),
+            ),
+          ],
+        ],
+      );
+    },
   );
 }

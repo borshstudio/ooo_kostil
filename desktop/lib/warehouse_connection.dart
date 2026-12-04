@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'operator_screen.dart';
 import 'warehouse_api.dart';
+import 'warehouse_simulation_screen.dart';
 import 'warehouse_theme.dart';
 
 class WarehouseConnection extends StatefulWidget {
@@ -172,6 +173,12 @@ class _ConnectFormState extends State<_ConnectForm> {
                     child: Text(
                       _pending == null ? 'Подключиться' : 'Подключаемся…',
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => WarehouseSimulationScreen.open(context),
+                    icon: const Icon(Icons.science_outlined),
+                    label: const Text('Виртуальный склад'),
                   ),
                 ],
               ),

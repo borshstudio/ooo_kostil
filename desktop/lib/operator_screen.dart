@@ -7,6 +7,7 @@ import 'task_dialog.dart';
 import 'warehouse.dart';
 import 'warehouse_api.dart';
 import 'warehouse_map.dart';
+import 'warehouse_simulation_screen.dart';
 import 'warehouse_theme.dart';
 
 class OperatorScreen extends StatefulWidget {
@@ -28,6 +29,7 @@ class OperatorScreen extends StatefulWidget {
 class _OperatorScreenState extends State<OperatorScreen> {
   final _query = TextEditingController();
   final _taskSearch = TextEditingController();
+  final _cellRevision = ValueNotifier(0);
   Timer? _poll;
   Timer? _debounce;
   List<WarehouseCell> _cells = [];
@@ -76,6 +78,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
     _debounce?.cancel();
     _query.dispose();
     _taskSearch.dispose();
+    _cellRevision.dispose();
     widget.api.close();
     super.dispose();
   }
@@ -115,6 +118,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
         final row = a.row.compareTo(b.row);
         return row == 0 ? a.column.compareTo(b.column) : row;
       });
+      final hadSelection = _address != null;
       setState(() {
         _cells = cells;
         _overviewError = null;
@@ -128,6 +132,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
           _cellRequest++;
         }
       });
+      if (hadSelection) _cellRevision.value++;
     } catch (error) {
       if (mounted) {
         setState(
@@ -214,14 +219,24 @@ class _OperatorScreenState extends State<OperatorScreen> {
   String _message(Object error, String fallback) =>
       error is WarehouseApiException ? error.message : fallback;
 
-  void _selectCell(String address) {
+  Future<void> _selectCell(String address) async {
     setState(() {
       _address = address;
       _items = null;
       _cellUpdatedAt = null;
       _cellError = null;
     });
-    _loadCell(address);
+    unawaited(_loadCell(address));
+    final issueTask = await showDialog<bool>(
+      context: context,
+      builder: (context) => ValueListenableBuilder<int>(
+        valueListenable: _cellRevision,
+        builder: (context, _, _) => _cellDialog(context, address),
+      ),
+    );
+    if (mounted && issueTask == true && _address == address) {
+      await _newTask(address: address);
+    }
   }
 
   Future<void> _loadCell(String address) async {
@@ -240,6 +255,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
         () => _cellError = _message(error, 'Не удалось загрузить содержимое.'),
       );
     }
+    _cellRevision.value++;
   }
 
   void _scheduleSearch(String value) {
@@ -474,6 +490,11 @@ class _OperatorScreenState extends State<OperatorScreen> {
           ),
         const SizedBox(width: 8),
         IconButton(
+          tooltip: 'Виртуальный склад',
+          onPressed: () => WarehouseSimulationScreen.open(context),
+          icon: const Icon(Icons.science_outlined),
+        ),
+        IconButton(
           tooltip: 'Обновить данные',
           onPressed: _refreshing ? null : _refresh,
           icon: const Icon(Icons.refresh),
@@ -494,34 +515,15 @@ class _OperatorScreenState extends State<OperatorScreen> {
     ),
   );
 
-  Widget _warehousePage() => LayoutBuilder(
-    builder: (context, constraints) {
-      final map = _mapPanel();
-      final details = _detailsPanel();
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _summaryPage(),
-          const SizedBox(height: 14),
-          _searchPanel(),
-          const SizedBox(height: 14),
-          if (constraints.maxWidth >= 780)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: map),
-                const SizedBox(width: 16),
-                SizedBox(width: 245, child: details),
-              ],
-            )
-          else ...[
-            map,
-            const SizedBox(height: 16),
-            details,
-          ],
-        ],
-      );
-    },
+  Widget _warehousePage() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _summaryPage(),
+      const SizedBox(height: 14),
+      _searchPanel(),
+      const SizedBox(height: 14),
+      _mapPanel(),
+    ],
   );
 
   Widget _summaryPage() {
@@ -880,59 +882,78 @@ class _OperatorScreenState extends State<OperatorScreen> {
     );
   }
 
-  Widget _detailsPanel() => _Panel(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          _address == null ? 'Ячейка' : 'Ячейка $_address',
-          style: _panelTitle,
-        ),
-        const SizedBox(height: 12),
-        if (_address == null)
-          const Text(
-            'Выберите ячейку на карте.',
-            style: TextStyle(color: secondaryText),
-          )
-        else ...[
-          if (_cellError case final error?) ...[
-            Text(
-              _withLastUpdate(error, _cellUpdatedAt),
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ],
-          if (_items case final items?)
-            if (items.isEmpty)
-              const Text('Ячейка свободна.')
-            else
-              for (final item in items)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text(item.productName)),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${item.quantity} шт.',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ],
+  Widget _cellDialog(BuildContext context, String address) {
+    final cell = _cells.where((cell) => cell.address == address).firstOrNull;
+    final items = _items;
+    return AlertDialog(
+      title: Text('Ячейка $address'),
+      scrollable: true,
+      content: SizedBox(
+        width: 410,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (cell == null)
+              const Text('Ячейка отсутствует на карте склада.')
+            else ...[
+              Text(
+                'Зона ${cell.zone} · Ряд ${cell.row} · Полка ${cell.column}',
+                style: const TextStyle(color: secondaryText),
+              ),
+              const SizedBox(height: 14),
+              if (_cellError case final error?) ...[
+                Text(
+                  _withLastUpdate(error, _cellUpdatedAt),
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => _loadCell(address),
+                    child: const Text('Повторить'),
                   ),
-                )
-          else if (_cellError == null)
-            const Text('Загружаем содержимое…'),
-          const SizedBox(height: 16),
-          OutlinedButton.icon(
-            onPressed: _cells.isEmpty
-                ? null
-                : () => _newTask(address: _address),
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('Выдать задание'),
-          ),
-        ],
+                ),
+              ],
+              if (items == null && _cellError == null)
+                const Text('Загружаем содержимое…')
+              else if (items != null && items.isEmpty)
+                const Text('Ячейка свободна.')
+              else if (items != null) ...[
+                const Text('Товары в ячейке', style: _panelTitle),
+                const SizedBox(height: 10),
+                for (final item in items)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(item.productName)),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${item.quantity} шт.',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Закрыть'),
+        ),
+        FilledButton.icon(
+          onPressed: cell == null ? null : () => Navigator.pop(context, true),
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('Выдать задание'),
+        ),
       ],
-    ),
-  );
+    );
+  }
 
   Widget _journalPanel() {
     final operations = _operations.where(

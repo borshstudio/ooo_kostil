@@ -204,6 +204,8 @@ void main() {
     await tester.tap(find.text('A-1-1'));
     await tester.pumpAndSettle();
     expect(find.text('Ячейка свободна.'), findsOneWidget);
+    await tester.tap(find.text('Закрыть'));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Журнал'));
     await tester.pumpAndSettle();
@@ -239,6 +241,9 @@ void main() {
         'to': 'A-1-1',
       });
       expect(find.text('Задание DEMO-001 создано · Открыто'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.tap(find.text('A-1-1'));
+      await tester.pumpAndSettle();
       expect(find.text('Ячейка свободна.'), findsOneWidget);
 
       final time = DateTime.utc(2026, 12, 4);
@@ -278,6 +283,7 @@ void main() {
         await tester.pump(const Duration(seconds: 5));
         await tester.pumpAndSettle();
         expect(find.text('A-1-1 · $first шт.'), findsOneWidget);
+        expect(find.widgetWithText(AlertDialog, '$first шт.'), findsOneWidget);
         if (second > 0) {
           expect(find.text('A-1-2 · $second шт.'), findsOneWidget);
         } else {
@@ -285,6 +291,8 @@ void main() {
         }
       }
 
+      await tester.tap(find.text('Закрыть'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Журнал'));
       await tester.pumpAndSettle();
       expect(find.text('Журнал операций'), findsOneWidget);
