@@ -1,0 +1,200 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:smart_warehouse_desktop/main.dart';
+import 'package:smart_warehouse_desktop/warehouse.dart';
+import 'package:smart_warehouse_desktop/warehouse_api.dart';
+
+class _RecordedDemo extends DemoWarehouseApi {
+  TaskDraft? submitted;
+  final quantities = {'A-1-1': 0, 'A-1-2': 0};
+  List<WarehouseOperation> completed = [];
+
+  @override
+  Future<List<WarehouseCell>> cells() async => [
+    for (final cell in await super.cells())
+      WarehouseCell(
+        cell.address,
+        cell.zone,
+        cell.row,
+        cell.column,
+        (quantities[cell.address] ?? 0) > 0 || cell.occupied,
+      ),
+  ];
+
+  @override
+  Future<List<CellItem>> cellItems(String address) async {
+    final quantity = quantities[address];
+    if (quantity == null) return super.cellItems(address);
+    return [if (quantity > 0) CellItem('p1', 'Фильтр воздушный', quantity)];
+  }
+
+  @override
+  Future<List<StockPosition>> stock(String productId) async => [
+    ...await super.stock(productId),
+    if (productId == 'p1')
+      for (final entry in quantities.entries)
+        if (entry.value > 0) StockPosition(entry.key, entry.value),
+  ];
+
+  @override
+  Future<List<WarehouseOperation>> operations() async => completed;
+
+  @override
+  Future<WarehouseTask> createTask(TaskDraft draft) {
+    submitted = draft;
+    return super.createTask(draft);
+  }
+}
+
+class _UnavailableJournal extends DemoWarehouseApi {
+  @override
+  Future<List<WarehouseOperation>> operations() async =>
+      throw const WarehouseApiException('Журнал временно недоступен.');
+}
+
+Future<void> _launch(WidgetTester tester, WarehouseApi api) async {
+  tester.view.physicalSize = const Size(1280, 800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(WarehouseApp(api: api, isDemo: true));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('Карта доступна при ошибке загрузки журнала', (tester) async {
+    await _launch(tester, _UnavailableJournal());
+
+    await tester.tap(find.text('A-1-1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ячейка свободна.'), findsOneWidget);
+
+    await tester.tap(find.text('Журнал'));
+    await tester.pumpAndSettle();
+    expect(find.text('Журнал временно недоступен.'), findsOneWidget);
+  });
+
+  testWidgets(
+    'Оператор находит товар, выдаёт задание из ячейки и видит синхронизацию',
+    (tester) async {
+      final api = _RecordedDemo();
+      await _launch(tester, api);
+
+      await tester.enterText(find.byType(TextField), 'фильтр');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.text('A-1-3 · 12 шт.'), findsOneWidget);
+      expect(find.text('B-1-1 · 24 шт.'), findsOneWidget);
+
+      await tester.tap(find.text('A-1-1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ячейка свободна.'), findsOneWidget);
+      await tester.tap(find.text('Выдать задание'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField), '10');
+      await tester.tap(find.text('Создать задание'));
+      await tester.pumpAndSettle();
+      expect(api.submitted?.toJson(), {
+        'type': 'PUTAWAY',
+        'productId': 'p1',
+        'plannedQty': 10,
+        'from': null,
+        'to': 'A-1-1',
+      });
+      expect(find.text('Задание DEMO-001 создано · Открыто'), findsOneWidget);
+      expect(find.text('Ячейка свободна.'), findsOneWidget);
+
+      final time = DateTime.utc(2026, 12, 4);
+      final operations = [
+        WarehouseOperation(
+          id: '1',
+          type: OperationType.putaway,
+          productName: 'Фильтр воздушный',
+          quantity: 10,
+          to: 'A-1-1',
+          completedAt: time,
+        ),
+        WarehouseOperation(
+          id: '2',
+          type: OperationType.move,
+          productName: 'Фильтр воздушный',
+          quantity: 4,
+          from: 'A-1-1',
+          to: 'A-1-2',
+          completedAt: time,
+        ),
+        WarehouseOperation(
+          id: '3',
+          type: OperationType.pick,
+          productName: 'Фильтр воздушный',
+          quantity: 3,
+          from: 'A-1-2',
+          completedAt: time,
+        ),
+      ];
+      const snapshots = [(10, 0), (6, 4), (6, 1)];
+      for (var index = 0; index < snapshots.length; index++) {
+        final (first, second) = snapshots[index];
+        api.quantities['A-1-1'] = first;
+        api.quantities['A-1-2'] = second;
+        api.completed = operations.take(index + 1).toList().reversed.toList();
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        expect(find.text('A-1-1 · $first шт.'), findsOneWidget);
+        if (second > 0) {
+          expect(find.text('A-1-2 · $second шт.'), findsOneWidget);
+        } else {
+          expect(find.text('A-1-2 · 0 шт.'), findsNothing);
+        }
+      }
+
+      await tester.tap(find.text('Журнал'));
+      await tester.pumpAndSettle();
+      expect(find.text('Журнал операций'), findsOneWidget);
+      expect(
+        tester.widget<DataTable>(find.byType(DataTable)).rows,
+        hasLength(3),
+      );
+      expect(find.text('Размещение'), findsOneWidget);
+      expect(find.text('Перемещение'), findsOneWidget);
+      expect(find.text('Отбор'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Предложенная ячейка становится источником отбора только после выбора',
+    (tester) async {
+      final api = _RecordedDemo();
+      await _launch(tester, api);
+      await tester.enterText(find.byType(TextField), 'фильтр');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('A-1-3'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Выдать задание'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Размещение'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Отбор').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), '20');
+      await tester.pumpAndSettle();
+
+      expect(find.text('В ячейке A-1-3 доступно 12 шт.'), findsOneWidget);
+      expect(api.submitted, isNull);
+      final suggestion = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('B-1-1 · 24 шт.'),
+      );
+      await tester.ensureVisible(suggestion);
+      await tester.tap(suggestion);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Создать задание'));
+      await tester.pumpAndSettle();
+      expect(api.submitted?.from, 'B-1-1');
+      expect(api.submitted?.to, isNull);
+    },
+  );
+}
