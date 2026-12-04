@@ -49,6 +49,13 @@ typedef Product = ({String id, String name});
 typedef StockItem = ({String productId, String name, int quantity});
 typedef StockLocation = ({String address, int quantity});
 typedef WarehouseCell = ({String address, List<StockItem> items});
+typedef MapCell = ({
+  String address,
+  String zone,
+  int row,
+  int column,
+  bool occupied,
+});
 
 class Confirmation {
   const Confirmation({
@@ -83,6 +90,7 @@ class WarehouseError implements Exception {
 
 abstract interface class Warehouse {
   Future<List<WarehouseTask>> openTasks();
+  Future<List<MapCell>> mapCells();
   Future<Product> scan(String taskId, String code);
   Future<WarehouseTask> confirm(String taskId, Confirmation request);
   Future<WarehouseCell> cell(String address);

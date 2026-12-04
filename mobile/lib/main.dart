@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'demo_warehouse.dart';
+import 'map_panel.dart';
 import 'task_page.dart';
 import 'voice_panel.dart';
 import 'warehouse.dart';
@@ -63,11 +64,16 @@ class _ConnectionPageState extends State<ConnectionPage> {
     _enter(WarehouseApi(url, authorization: authorization), demo: false);
   }
 
-  void _enter(Warehouse warehouse, {required bool demo}) {
+  void _enter(
+    Warehouse warehouse, {
+    required bool demo,
+    bool demoRoute = false,
+  }) {
     Navigator.push<void>(
       context,
       MaterialPageRoute(
-        builder: (_) => Workbench(warehouse: warehouse, demo: demo),
+        builder: (_) =>
+            Workbench(warehouse: warehouse, demo: demo, demoRoute: demoRoute),
       ),
     );
   }
@@ -124,16 +130,30 @@ class _ConnectionPageState extends State<ConnectionPage> {
           onPressed: () => _enter(DemoWarehouse(), demo: true),
           child: const Text('Открыть деморежим'),
         ),
+        TextButton(
+          onPressed: () => _enter(
+            DemoWarehouse(routeDemo: true),
+            demo: true,
+            demoRoute: true,
+          ),
+          child: const Text('Демо маршрута'),
+        ),
       ],
     ),
   );
 }
 
 class Workbench extends StatefulWidget {
-  const Workbench({super.key, required this.warehouse, required this.demo});
+  const Workbench({
+    super.key,
+    required this.warehouse,
+    required this.demo,
+    this.demoRoute = false,
+  });
 
   final Warehouse warehouse;
   final bool demo;
+  final bool demoRoute;
 
   @override
   State<Workbench> createState() => _WorkbenchState();
@@ -143,7 +163,7 @@ class _WorkbenchState extends State<Workbench> {
   final _pending = <String, Confirmation>{};
   final _pendingTasks = <String, WarehouseTask>{};
   List<WarehouseTask> _tasks = [];
-  int _tab = 0;
+  late int _tab = widget.demoRoute ? 2 : 0;
   bool _loading = false;
   String? _error;
   late final Timer _poll;
@@ -153,7 +173,7 @@ class _WorkbenchState extends State<Workbench> {
     super.initState();
     unawaited(_reload());
     _poll = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (_tab == 0 && ModalRoute.of(context)?.isCurrent == true) {
+      if (_tab != 1 && ModalRoute.of(context)?.isCurrent == true) {
         unawaited(_reload());
       }
     });
@@ -178,7 +198,11 @@ class _WorkbenchState extends State<Workbench> {
     }
   }
 
-  Future<void> _open(WarehouseTask task) async {
+  Future<WarehouseTask?> _open(
+    WarehouseTask task, {
+    bool fromRoute = false,
+  }) async {
+    WarehouseTask? completed;
     await Navigator.push<void>(
       context,
       MaterialPageRoute(
@@ -187,11 +211,16 @@ class _WorkbenchState extends State<Workbench> {
           warehouse: widget.warehouse,
           pending: _pending,
           demo: widget.demo,
+          onCompleted: (result) => completed = result,
+          returnLabel: fromRoute ? 'Продолжить маршрут' : 'К заданиям',
         ),
       ),
     );
-    if (!mounted) return;
+    if (!mounted) return completed;
     setState(() {
+      if (completed != null) {
+        _tasks = _tasks.where((item) => item.id != task.id).toList();
+      }
       if (_pending.containsKey(task.id)) {
         _pendingTasks[task.id] = task;
       } else {
@@ -199,6 +228,7 @@ class _WorkbenchState extends State<Workbench> {
       }
     });
     await _reload();
+    return completed;
   }
 
   @override
@@ -287,13 +317,21 @@ class _WorkbenchState extends State<Workbench> {
               ),
             ),
             VoicePanel(warehouse: widget.warehouse, active: _tab == 1),
+            MapPanel(
+              warehouse: widget.warehouse,
+              tasks: tasks.values.toList(),
+              active: _tab == 2,
+              demoRoute: widget.demoRoute,
+              openTask: (task) => _open(task, fromRoute: true),
+              reloadTasks: _reload,
+            ),
           ],
         ),
         bottomNavigationBar: NavigationBar(
           selectedIndex: _tab,
           onDestinationSelected: (index) {
             setState(() => _tab = index);
-            if (index == 0) unawaited(_reload());
+            if (index != 1) unawaited(_reload());
           },
           destinations: const [
             NavigationDestination(
@@ -301,6 +339,10 @@ class _WorkbenchState extends State<Workbench> {
               label: 'Задания',
             ),
             NavigationDestination(icon: Icon(Icons.mic_none), label: 'Голос'),
+            NavigationDestination(
+              icon: Icon(Icons.route_outlined),
+              label: 'Карта',
+            ),
           ],
         ),
       ),

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:uuid/uuid.dart';
 
+import 'demo_warehouse.dart';
 import 'warehouse.dart';
 
 class TaskPage extends StatefulWidget {
@@ -12,12 +13,16 @@ class TaskPage extends StatefulWidget {
     required this.warehouse,
     required this.pending,
     required this.demo,
+    this.onCompleted,
+    this.returnLabel = 'К заданиям',
   });
 
   final WarehouseTask task;
   final Warehouse warehouse;
   final Map<String, Confirmation> pending;
   final bool demo;
+  final ValueChanged<WarehouseTask>? onCompleted;
+  final String returnLabel;
 
   @override
   State<TaskPage> createState() => _TaskPageState();
@@ -101,6 +106,7 @@ class _TaskPageState extends State<TaskPage> {
     try {
       final taskDone = await widget.warehouse.confirm(task.id, request);
       widget.pending.remove(task.id);
+      widget.onCompleted?.call(taskDone);
       if (mounted) setState(() => _completed = taskDone);
     } on WarehouseError catch (error) {
       if (!error.uncertain) widget.pending.remove(task.id);
@@ -191,7 +197,7 @@ class _TaskPageState extends State<TaskPage> {
                     const SizedBox(height: 12),
                     FilledButton(
                       onPressed: () => Navigator.pop(context),
-                      child: const Text('К заданиям'),
+                      child: Text(widget.returnLabel),
                     ),
                   ],
                 ),
@@ -221,11 +227,9 @@ class _TaskPageState extends State<TaskPage> {
                       Wrap(
                         spacing: 8,
                         children: [
-                          for (final (label, code) in [
-                            ('Верный', '00123'),
-                            ('Другой товар', '00456'),
-                            ('Неизвестный', '00999'),
-                          ])
+                          for (final (label, code) in DemoWarehouse.testCodes(
+                            task.productId,
+                          ))
                             TextButton(
                               onPressed: locked ? null : () => _scan(code),
                               child: Text(label),

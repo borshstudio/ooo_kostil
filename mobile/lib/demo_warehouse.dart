@@ -1,9 +1,29 @@
 import 'warehouse.dart';
 
 class DemoWarehouse implements Warehouse {
+  DemoWarehouse({this.routeDemo = false}) {
+    if (routeDemo) {
+      _stock['A-3-3']!['p1'] = 3;
+      _stock['B-2-1']!['p2'] = 2;
+      _stock['B-1-3']!['p1'] = 4;
+    }
+  }
+
+  final bool routeDemo;
+
   static const _control = (id: 'p1', name: 'Подшипник 6204');
   static const _other = (id: 'p2', name: 'Ремень A-42');
   static const _products = {'00123': _control, '00456': _other};
+  static Iterable<(String, String)> testCodes(String productId) sync* {
+    for (final entry in _products.entries) {
+      yield (
+        entry.value.id == productId ? 'Верный' : 'Другой товар',
+        entry.key,
+      );
+    }
+    yield ('Неизвестный', '00999');
+  }
+
   static const _plan = [
     WarehouseTask(
       id: '1',
@@ -40,6 +60,33 @@ class DemoWarehouse implements Warehouse {
     ),
   ];
 
+  static const _routePlan = [
+    WarehouseTask(
+      id: '1042-3',
+      type: TaskType.pick,
+      productId: 'p1',
+      productName: 'Подшипник 6204',
+      plannedQty: 4,
+      from: 'B-1-3',
+    ),
+    WarehouseTask(
+      id: '1042-1',
+      type: TaskType.pick,
+      productId: 'p1',
+      productName: 'Подшипник 6204',
+      plannedQty: 3,
+      from: 'A-3-3',
+    ),
+    WarehouseTask(
+      id: '1042-2',
+      type: TaskType.pick,
+      productId: 'p2',
+      productName: 'Ремень A-42',
+      plannedQty: 2,
+      from: 'B-2-1',
+    ),
+  ];
+
   final _stock =
       <String, Map<String, int>>{
           for (final zone in ['A', 'B'])
@@ -53,12 +100,26 @@ class DemoWarehouse implements Warehouse {
   final _replays = <(String, String), (Map<String, Object?>, WarehouseTask)>{};
 
   @override
-  Future<List<WarehouseTask>> openTasks() async => [
-    if (_completed.length < _plan.length) _plan[_completed.length],
+  Future<List<WarehouseTask>> openTasks() async => routeDemo
+      ? _routePlan.where((task) => !_completed.containsKey(task.id)).toList()
+      : [if (_completed.length < _plan.length) _plan[_completed.length]];
+
+  @override
+  Future<List<MapCell>> mapCells() async => [
+    for (final entry in _stock.entries)
+      (
+        address: entry.key,
+        zone: entry.key.split('-')[0],
+        row: int.parse(entry.key.split('-')[1]),
+        column: int.parse(entry.key.split('-')[2]),
+        occupied: entry.value.values.any((quantity) => quantity > 0),
+      ),
   ];
 
   WarehouseTask _findTask(String id) {
-    final tasks = _plan.where((task) => task.id == id);
+    final tasks = (routeDemo ? _routePlan : _plan).where(
+      (task) => task.id == id,
+    );
     if (tasks.isEmpty) {
       throw const WarehouseError('TASK_NOT_FOUND', 'Задание не найдено.');
     }

@@ -34,6 +34,20 @@ class WarehouseApi implements Warehouse {
           .toList();
 
   @override
+  Future<List<MapCell>> mapCells() async => (await _request(['cells']) as List)
+      .cast<Map<String, dynamic>>()
+      .map((cell) {
+        return (
+          address: cell['address'] as String,
+          zone: cell['zone'] as String,
+          row: cell['row'] as int,
+          column: cell['column'] as int,
+          occupied: cell['occupied'] as bool,
+        );
+      })
+      .toList();
+
+  @override
   Future<Product> scan(String taskId, String code) async {
     final json = await _request(
       ['tasks', taskId, 'scan'],
