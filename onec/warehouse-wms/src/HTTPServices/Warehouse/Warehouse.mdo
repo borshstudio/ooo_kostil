@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mdclass:HTTPService xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="baea1afe-a970-42a8-89f6-128ab0d1b656">
+  <name>Warehouse</name>
+  <rootURL>wms</rootURL>
+  <reuseSessions>AutoUse</reuseSessions>
+  <sessionMaxAge>20</sessionMaxAge>
+  <urlTemplates uuid="4b491e60-55c3-419b-a672-cdd7360fa860">
+    <name>Products</name>
+    <template>/products</template>
+    <methods uuid="201d2762-ed75-4a62-8f58-66f2be7d14ac">
+      <name>GET</name>
+      <handler>ProductsGET</handler>
+    </methods>
+  </urlTemplates>
+  <urlTemplates uuid="b5a2cbd2-d3d6-4f29-a250-e8a4ee5710cf">
+    <name>Cells</name>
+    <template>/cells</template>
+    <methods uuid="c1b85a37-f3b7-472a-9701-532086458804">
+      <name>GET</name>
+      <handler>CellsGET</handler>
+    </methods>
+  </urlTemplates>
+  <urlTemplates uuid="e63f90a1-c665-49c8-80de-bec168e1dc20">
+    <name>Cell</name>
+    <template>/cells/{address}</template>
+    <methods uuid="aff00a61-b54c-4a98-bdc3-d4ff7e2c91b5">
+      <name>GET</name>
+      <handler>CellGET</handler>
+    </methods>
+  </urlTemplates>
+  <urlTemplates uuid="7ff52349-c5ab-4b18-81ba-ece2d0d4b2e5">
+    <name>Stock</name>
+    <template>/stock</template>
+    <methods uuid="2c11c7fd-ad45-4193-b38e-f3a1a7eb09c6">
+      <name>GET</name>
+      <handler>StockGET</handler>
+    </methods>
+  </urlTemplates>
+  <urlTemplates uuid="c5717ba2-9a7e-4215-ab7e-b331f962bf95">
+    <name>Tasks</name>
+    <template>/tasks</template>
+    <methods uuid="ee8ffbb9-4f2b-4d5f-9bea-a6afd378d02d">
+      <name>GET</name>
+      <handler>TasksGET</handler>
+    </methods>
+    <methods uuid="525d7548-efde-4c4c-a51a-433d583a00c2">
+      <name>POST</name>
+      <httpMethod>POST</httpMethod>
+      <handler>TasksPOST</handler>
+    </methods>
+  </urlTemplates>
+  <urlTemplates uuid="c602f26a-e98c-426e-8936-970bfc29f65a">
+    <name>Scan</name>
+    <template>/tasks/{id}/scan</template>
+    <methods uuid="9f19a907-ea57-4591-b1a1-f7a859e00bdf">
+      <name>POST</name>
+      <httpMethod>POST</httpMethod>
+      <handler>ScanPOST</handler>
+    </methods>
+  </urlTemplates>
+  <urlTemplates uuid="5503a7b5-dbce-4e23-bd08-213a370c3a34">
+    <name>Confirm</name>
+    <template>/tasks/{id}/confirm</template>
+    <methods uuid="a2d0e74e-5657-4b15-96f6-d0abdc4548b7">
+      <name>POST</name>
+      <httpMethod>POST</httpMethod>
+      <handler>ConfirmPOST</handler>
+    </methods>
+  </urlTemplates>
+  <urlTemplates uuid="e9b6f382-6591-4f03-9576-c16a2f168d72">
+    <name>Operations</name>
+    <template>/operations</template>
+    <methods uuid="d666010e-ac3b-4275-8ecb-c7b72bb5913f">
+      <name>GET</name>
+      <handler>OperationsGET</handler>
+    </methods>
+  </urlTemplates>
+  <urlTemplates uuid="05e38ede-ae64-4a59-a262-b0b4aa47d238">
+    <name>Opening</name>
+    <template>/admin/seed</template>
+    <methods uuid="953f814b-7348-48d1-9d38-54bec6ff5efc">
+      <name>POST</name>
+      <httpMethod>POST</httpMethod>
+      <handler>OpeningPOST</handler>
+    </methods>
+  </urlTemplates>
+</mdclass:HTTPService>
