@@ -89,6 +89,12 @@ class _TaskPageState extends State<TaskPage> {
         setState(() => _error = 'Укажите положительное целое количество.');
         return;
       }
+      if (quantity > task.plannedQty) {
+        setState(
+          () => _error = 'Фактическое количество не может превышать план.',
+        );
+        return;
+      }
       request = Confirmation(
         key: const Uuid().v4(),
         quantity: quantity,

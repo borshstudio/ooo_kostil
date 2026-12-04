@@ -1,0 +1,81 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:sklad_mobile/warehouse.dart';
+import 'package:sklad_mobile/warehouse_api.dart';
+
+void main() {
+  const base = 'https://warehouse.test/demo/hs/wms';
+
+  test('accepts a published HTTPS service and loopback HTTP', () {
+    expect(parseBaseUrl('$base/'), Uri.parse(base));
+    expect(parseBaseUrl('http://127.0.0.1:8080/demo/hs/wms'), isNotNull);
+    expect(parseBaseUrl('http://[::1]:8080/demo/hs/wms'), isNotNull);
+    expect(parseBaseUrl('http://warehouse.test/demo/hs/wms'), isNull);
+    expect(parseBaseUrl('https://warehouse.test/demo'), isNull);
+    expect(parseBaseUrl('$base/cells'), isNull);
+    expect(parseBaseUrl('$base?status=OPEN'), isNull);
+  });
+
+  test(
+    'authenticates, keeps the publication path and preserves the code',
+    () async {
+      final api = WarehouseApi(
+        Uri.parse('$base/'),
+        username: 'Кладовщик',
+        password: 'test:пароль',
+        client: MockClient((request) async {
+          expect(
+            request.headers['authorization'],
+            'Basic ${base64Encode(utf8.encode('Кладовщик:test:пароль'))}',
+          );
+          expect(request.followRedirects, isFalse);
+          if (request.method == 'GET') {
+            expect(request.url, Uri.parse('$base/tasks?status=OPEN'));
+            return http.Response('[]', 200);
+          }
+          expect(request.url, Uri.parse('$base/tasks/t-42/scan'));
+          expect(
+            request.headers['content-type'],
+            'application/json; charset=utf-8',
+          );
+          expect(jsonDecode(request.body), {'code': '00123'});
+          return http.Response.bytes(
+            utf8.encode('{"productId":"p1","productName":"Подшипник"}'),
+            200,
+          );
+        }),
+      );
+      addTearDown(api.close);
+      expect(await api.openTasks(), isEmpty);
+      expect(await api.scan('t-42', '00123'), (id: 'p1', name: 'Подшипник'));
+    },
+  );
+
+  test(
+    'reports authentication, role, redirect and invalid publication responses',
+    () async {
+      for (final (status, body, code) in [
+        (401, '<html>Unauthorized</html>', 'HTTP_401'),
+        (403, '{"code":"FORBIDDEN"}', 'FORBIDDEN'),
+        (404, '<html>Not found</html>', 'HTTP_404'),
+        (302, '<html>Redirect</html>', 'HTTP_302'),
+        (200, '{"tasks":[]}', 'INVALID_RESPONSE'),
+      ]) {
+        final api = WarehouseApi(
+          Uri.parse(base),
+          username: 'worker',
+          password: 'test',
+          client: MockClient((_) async => http.Response(body, status)),
+        );
+        addTearDown(api.close);
+        await expectLater(
+          api.openTasks(),
+          throwsA(isA<WarehouseError>().having((e) => e.code, 'code', code)),
+        );
+      }
+    },
+  );
+}

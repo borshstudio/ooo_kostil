@@ -168,9 +168,11 @@ void main() {
       'to': null,
     };
     final warehouse = WarehouseApi(
-      Uri.parse('http://test.local/warehouse/hs/v1/'),
+      Uri.parse('https://test.local/warehouse/hs/wms/'),
+      username: 'worker',
+      password: 'test',
       client: MockClient((request) async {
-        expect(request.url.path, startsWith('/warehouse/hs/v1/'));
+        expect(request.url.path, startsWith('/warehouse/hs/wms/'));
         final response = switch (request.url.pathSegments.last) {
           'tasks' => completed ? [] : [task],
           'scan' => {'productId': 'p1', 'productName': 'Товар 1'},

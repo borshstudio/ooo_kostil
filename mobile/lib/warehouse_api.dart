@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -15,23 +16,65 @@ Uri? parseBaseUrl(String text) {
       url.hasFragment) {
     return null;
   }
-  return url;
+  final prefix = url.pathSegments.toList();
+  while (prefix.isNotEmpty && prefix.last.isEmpty) {
+    prefix.removeLast();
+  }
+  if (prefix.length < 2 ||
+      prefix.any((segment) => segment.isEmpty) ||
+      prefix[prefix.length - 2] != 'hs' ||
+      prefix.last != 'wms' ||
+      (url.scheme == 'http' &&
+          !const {'localhost', '127.0.0.1', '::1'}.contains(url.host))) {
+    return null;
+  }
+  return url.replace(pathSegments: prefix);
 }
 
 class WarehouseApi implements Warehouse {
-  WarehouseApi(this._baseUrl, {http.Client? client, this.authorization})
-    : _client = client ?? http.Client();
+  WarehouseApi(
+    Uri baseUrl, {
+    http.Client? client,
+    required String username,
+    required String password,
+  }) : _baseUrl =
+           parseBaseUrl(baseUrl.toString()) ??
+           (throw ArgumentError('Invalid WMS base URL')),
+       _client = client ?? http.Client(),
+       _authorization =
+           'Basic ${base64Encode(utf8.encode('$username:$password'))}';
 
   final Uri _baseUrl;
   final http.Client _client;
-  final String? authorization;
+  final String _authorization;
 
   @override
-  Future<List<WarehouseTask>> openTasks() async =>
-      (await _request(['tasks'], query: {'status': 'OPEN'}) as List)
+  Future<List<WarehouseTask>> openTasks() async {
+    final response = await _request(['tasks'], query: {'status': 'OPEN'});
+    try {
+      final tasks = (response as List)
           .cast<Map<String, dynamic>>()
           .map(WarehouseTask.fromJson)
           .toList();
+      if (tasks.any((task) => task.done)) throw const FormatException();
+      return tasks;
+    } on TypeError {
+      throw const WarehouseError(
+        'INVALID_RESPONSE',
+        'Публикация 1С вернула неверный формат списка заданий.',
+      );
+    } on ArgumentError {
+      throw const WarehouseError(
+        'INVALID_RESPONSE',
+        'Публикация 1С вернула неизвестный тип задания.',
+      );
+    } on FormatException {
+      throw const WarehouseError(
+        'INVALID_RESPONSE',
+        'Публикация 1С вернула неверный статус задания.',
+      );
+    }
+  }
 
   @override
   Future<List<MapCell>> mapCells() async => (await _request(['cells']) as List)
@@ -113,20 +156,14 @@ class WarehouseApi implements Warehouse {
     Map<String, Object?>? body,
     String? key,
   }) async {
-    final prefix = _baseUrl.pathSegments.toList();
-    while (prefix.isNotEmpty && prefix.last.isEmpty) {
-      prefix.removeLast();
-    }
     final url = _baseUrl.replace(
-      pathSegments: [...prefix, ...path],
+      pathSegments: [..._baseUrl.pathSegments, ...path],
       queryParameters: query,
     );
     final request = http.Request(body == null ? 'GET' : 'POST', url)
       ..followRedirects = false
-      ..headers['Accept'] = 'application/json';
-    if (authorization case final value?) {
-      request.headers['Authorization'] = value;
-    }
+      ..headers['Accept'] = 'application/json'
+      ..headers['Authorization'] = _authorization;
     if (key != null) request.headers['Idempotency-Key'] = key;
     if (body != null) {
       request.headers['Content-Type'] = 'application/json; charset=utf-8';
@@ -144,10 +181,22 @@ class WarehouseApi implements Warehouse {
         'Сервер не ответил вовремя.',
         uncertain: key != null,
       );
+    } on HandshakeException {
+      throw WarehouseError(
+        'TLS',
+        'Не удалось установить HTTPS-соединение. Проверьте сертификат публикации 1С.',
+        uncertain: key != null,
+      );
     } on http.ClientException {
       throw WarehouseError(
         'OFFLINE',
-        'Не удалось связаться с сервером.',
+        'Не удалось связаться с сервером 1С. Проверьте адрес и сеть.',
+        uncertain: key != null,
+      );
+    } on IOException {
+      throw WarehouseError(
+        'OFFLINE',
+        'Не удалось связаться с сервером 1С. Проверьте адрес и сеть.',
         uncertain: key != null,
       );
     }
@@ -169,7 +218,14 @@ class WarehouseApi implements Warehouse {
     final details = data is Map<String, dynamic>
         ? data
         : const <String, dynamic>{};
-    final code = details['code'] as String? ?? 'HTTP_${response.statusCode}';
+    final code = switch (response.statusCode) {
+      401 => 'HTTP_401',
+      403 => 'FORBIDDEN',
+      _ =>
+        details['code'] is String
+            ? details['code'] as String
+            : 'HTTP_${response.statusCode}',
+    };
     final message = switch (code) {
       'UNKNOWN_CODE' => 'Этикетка не найдена в справочнике товаров.',
       'WRONG_PRODUCT' =>
@@ -184,10 +240,15 @@ class WarehouseApi implements Warehouse {
       'KEY_REUSED' => 'Сервер обнаружил конфликт ключа подтверждения.',
       'INVALID_QUANTITY' => 'Укажите положительное целое количество.',
       'INVALID_ADDRESS' => 'Проверьте адреса задания.',
-      'HTTP_401' || 'HTTP_403' => 'Проверьте данные доступа к 1С.',
+      'HTTP_401' => '1С отклонила логин или пароль.',
+      'FORBIDDEN' =>
+        'Недостаточно прав. Проверьте роль «КладовщикСклада» в 1С.',
+      'HTTP_404' => 'HTTP-сервис 1С не найден. Проверьте адрес публикации и суффикс /hs/wms.',
+      'HTTP_301' || 'HTTP_302' || 'HTTP_303' || 'HTTP_307' || 'HTTP_308' => 'Публикация перенаправляет запрос. Введите конечный адрес сервиса /hs/wms.',
       _ =>
-        details['message'] as String? ??
-            'Ошибка сервера (${response.statusCode}).',
+        details['message'] is String
+            ? details['message'] as String
+            : 'Ошибка сервера (${response.statusCode}).',
     };
     throw WarehouseError(
       code,

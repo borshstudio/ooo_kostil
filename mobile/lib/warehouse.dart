@@ -29,7 +29,11 @@ class WarehouseTask {
     actualQty: json['actualQty'] as int?,
     from: json['from'] as String?,
     to: json['to'] as String?,
-    done: json['status'] == 'DONE',
+    done: switch (json['status']) {
+      'OPEN' => false,
+      'DONE' => true,
+      _ => throw const FormatException('Unknown task status'),
+    },
   );
 
   final String id;

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
@@ -48,32 +47,64 @@ class _ConnectionPageState extends State<ConnectionPage> {
   final _user = TextEditingController();
   final _password = TextEditingController();
   String? _error;
+  bool _connecting = false;
 
-  void _connect() {
+  Future<void> _connect() async {
+    if (_connecting) return;
     final url = parseBaseUrl(_url.text);
     if (url == null) {
       setState(
-        () => _error = 'Введите полный HTTP- или HTTPS-адрес сервиса 1С.',
+        () => _error =
+            'Введите HTTPS-адрес публикации, заканчивающийся на /hs/wms. '
+            'Для локальной проверки можно указать http://127.0.0.1.',
       );
       return;
     }
-    final authorization = _user.text.isEmpty
-        ? null
-        : 'Basic ${base64Encode(utf8.encode('${_user.text}:${_password.text}'))}';
-    setState(() => _error = null);
-    _enter(WarehouseApi(url, authorization: authorization), demo: false);
+    final username = _user.text.trim();
+    if (username.isEmpty || username.contains(':')) {
+      setState(
+        () =>
+            _error = 'Введите логин пользователя 1С с ролью «КладовщикСклада».',
+      );
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _connecting = true;
+      _error = null;
+    });
+    final api = WarehouseApi(url, username: username, password: _password.text);
+    try {
+      final tasks = await api.openTasks();
+      if (!mounted) {
+        api.close();
+        return;
+      }
+      _password.clear();
+      _enter(api, demo: false, initialTasks: tasks);
+    } on WarehouseError catch (error) {
+      api.close();
+      if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _connecting = false);
+    }
   }
 
   void _enter(
     Warehouse warehouse, {
     required bool demo,
     bool demoRoute = false,
+    List<WarehouseTask>? initialTasks,
   }) {
     Navigator.push<void>(
       context,
       MaterialPageRoute(
-        builder: (_) =>
-            Workbench(warehouse: warehouse, demo: demo, demoRoute: demoRoute),
+        builder: (_) => Workbench(
+          warehouse: warehouse,
+          demo: demo,
+          demoRoute: demoRoute,
+          initialTasks: initialTasks,
+        ),
       ),
     );
   }
@@ -99,43 +130,54 @@ class _ConnectionPageState extends State<ConnectionPage> {
         const SizedBox(height: 20),
         TextField(
           controller: _url,
+          enabled: !_connecting,
           keyboardType: TextInputType.url,
           autocorrect: false,
-          decoration: InputDecoration(
-            labelText: 'URL сервиса 1С',
-            errorText: _error,
-          ),
+          decoration: const InputDecoration(labelText: 'URL сервиса 1С'),
         ),
         const SizedBox(height: 12),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          title: const Text('Вход в 1С'),
-          children: [
-            TextField(
-              controller: _user,
-              decoration: const InputDecoration(labelText: 'Логин'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _password,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Пароль'),
-            ),
-          ],
+        TextField(
+          controller: _user,
+          enabled: !_connecting,
+          autocorrect: false,
+          decoration: const InputDecoration(labelText: 'Логин 1С'),
         ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _password,
+          enabled: !_connecting,
+          obscureText: true,
+          onSubmitted: (_) => _connect(),
+          decoration: const InputDecoration(labelText: 'Пароль 1С'),
+        ),
+        if (_error case final message?)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              message,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
         const SizedBox(height: 16),
-        FilledButton(onPressed: _connect, child: const Text('Подключиться')),
+        FilledButton(
+          onPressed: _connecting ? null : _connect,
+          child: Text(_connecting ? 'Проверяем подключение…' : 'Подключиться'),
+        ),
         const SizedBox(height: 8),
         OutlinedButton(
-          onPressed: () => _enter(DemoWarehouse(), demo: true),
+          onPressed: _connecting
+              ? null
+              : () => _enter(DemoWarehouse(), demo: true),
           child: const Text('Открыть деморежим'),
         ),
         TextButton(
-          onPressed: () => _enter(
-            DemoWarehouse(routeDemo: true),
-            demo: true,
-            demoRoute: true,
-          ),
+          onPressed: _connecting
+              ? null
+              : () => _enter(
+                  DemoWarehouse(routeDemo: true),
+                  demo: true,
+                  demoRoute: true,
+                ),
           child: const Text('Демо маршрута'),
         ),
       ],
@@ -149,11 +191,13 @@ class Workbench extends StatefulWidget {
     required this.warehouse,
     required this.demo,
     this.demoRoute = false,
+    this.initialTasks,
   });
 
   final Warehouse warehouse;
   final bool demo;
   final bool demoRoute;
+  final List<WarehouseTask>? initialTasks;
 
   @override
   State<Workbench> createState() => _WorkbenchState();
@@ -171,7 +215,11 @@ class _WorkbenchState extends State<Workbench> {
   @override
   void initState() {
     super.initState();
-    unawaited(_reload());
+    if (widget.initialTasks case final initial?) {
+      _tasks = initial;
+    } else {
+      unawaited(_reload());
+    }
     _poll = Timer.periodic(const Duration(seconds: 10), (_) {
       if (_tab != 1 && ModalRoute.of(context)?.isCurrent == true) {
         unawaited(_reload());

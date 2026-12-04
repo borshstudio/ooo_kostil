@@ -15,6 +15,8 @@ void main() {
   ) async {
     final warehouse = WarehouseApi(
       Uri.parse('https://warehouse.test/hs/wms/'),
+      username: 'worker',
+      password: 'test',
       client: MockClient((request) async {
         final response = switch (request.url.path) {
           '/hs/wms/cells' => [
