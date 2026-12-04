@@ -49,14 +49,24 @@ class WarehouseApi implements Warehouse {
   final String _authorization;
 
   @override
-  Future<List<WarehouseTask>> openTasks() async {
-    final response = await _request(['tasks'], query: {'status': 'OPEN'});
+  Future<List<WarehouseTask>> openTasks() => _tasks(openOnly: true);
+
+  @override
+  Future<WarehouseTask?> task(String id) async =>
+      (await _tasks()).where((task) => task.id == id).firstOrNull;
+
+  Future<List<WarehouseTask>> _tasks({bool openOnly = false}) async {
+    final response = await _request([
+      'tasks',
+    ], query: openOnly ? {'status': 'OPEN'} : null);
     try {
       final tasks = (response as List)
           .cast<Map<String, dynamic>>()
           .map(WarehouseTask.fromJson)
           .toList();
-      if (tasks.any((task) => task.done)) throw const FormatException();
+      if (openOnly && tasks.any((task) => task.done)) {
+        throw const FormatException();
+      }
       return tasks;
     } on TypeError {
       throw const WarehouseError(
@@ -111,7 +121,11 @@ class WarehouseApi implements Warehouse {
     );
     try {
       final task = WarehouseTask.fromJson(json as Map<String, dynamic>);
-      if (!task.done || task.id != taskId) {
+      if (!task.done ||
+          task.id != taskId ||
+          task.actualQty != request.quantity ||
+          task.from != request.from ||
+          task.to != request.to) {
         throw const FormatException('Expected completed task');
       }
       return task;
@@ -127,6 +141,12 @@ class WarehouseApi implements Warehouse {
   @override
   Future<WarehouseCell> cell(String address) async {
     final json = await _request(['cells', address]) as Map<String, dynamic>;
+    if (json['address'] != address) {
+      throw const WarehouseError(
+        'INVALID_RESPONSE',
+        'Сервер вернул содержимое другой ячейки.',
+      );
+    }
     return (
       address: json['address'] as String,
       items: (json['items'] as List).cast<Map<String, dynamic>>().map((item) {
@@ -226,6 +246,7 @@ class WarehouseApi implements Warehouse {
             ? details['code'] as String
             : 'HTTP_${response.statusCode}',
     };
+    final serverMessage = details['message'];
     final message = switch (code) {
       'UNKNOWN_CODE' => 'Этикетка не найдена в справочнике товаров.',
       'WRONG_PRODUCT' =>
@@ -238,16 +259,20 @@ class WarehouseApi implements Warehouse {
       'TASK_NOT_FOUND' => 'Задание не найдено.',
       'TASK_ALREADY_COMPLETED' => 'Задание уже выполнено.',
       'KEY_REUSED' => 'Сервер обнаружил конфликт ключа подтверждения.',
-      'INVALID_QUANTITY' => 'Укажите положительное целое количество.',
-      'INVALID_ADDRESS' => 'Проверьте адреса задания.',
+      'INVALID_QUANTITY' =>
+        serverMessage is String
+            ? serverMessage
+            : 'Укажите целое количество от 1 до планового.',
+      'INVALID_ADDRESS' =>
+        serverMessage is String ? serverMessage : 'Проверьте адреса задания.',
       'HTTP_401' => '1С отклонила логин или пароль.',
       'FORBIDDEN' =>
         'Недостаточно прав. Проверьте роль «КладовщикСклада» в 1С.',
       'HTTP_404' => 'HTTP-сервис 1С не найден. Проверьте адрес публикации и суффикс /hs/wms.',
       'HTTP_301' || 'HTTP_302' || 'HTTP_303' || 'HTTP_307' || 'HTTP_308' => 'Публикация перенаправляет запрос. Введите конечный адрес сервиса /hs/wms.',
       _ =>
-        details['message'] is String
-            ? details['message'] as String
+        serverMessage is String
+            ? serverMessage
             : 'Ошибка сервера (${response.statusCode}).',
     };
     throw WarehouseError(

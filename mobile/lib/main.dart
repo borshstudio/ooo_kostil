@@ -204,11 +204,13 @@ class Workbench extends StatefulWidget {
 }
 
 class _WorkbenchState extends State<Workbench> {
-  final _pending = <String, Confirmation>{};
-  final _pendingTasks = <String, WarehouseTask>{};
+  final _pending = <String, ConfirmationAttempt>{};
+  final _resolved = <String>{};
   List<WarehouseTask> _tasks = [];
   late int _tab = widget.demoRoute ? 2 : 0;
-  bool _loading = false;
+  Future<void>? _taskRefresh;
+  int _taskRevision = 0;
+  int _stockRevision = 0;
   String? _error;
   late final Timer _poll;
 
@@ -227,22 +229,41 @@ class _WorkbenchState extends State<Workbench> {
     });
   }
 
-  Future<void> _reload() async {
-    if (_loading) return;
-    setState(() => _loading = true);
-    try {
-      final result = await widget.warehouse.openTasks();
-      if (!mounted) return;
-      setState(() {
-        _tasks = result;
-        _error = null;
-      });
-    } on WarehouseError catch (error) {
-      if (mounted) setState(() => _error = error.message);
-    } on Object {
-      if (mounted) setState(() => _error = 'Не удалось прочитать задания.');
-    } finally {
-      if (mounted) setState(() => _loading = false);
+  Future<void> _reload() {
+    // The request is shared by pull-to-refresh, task navigation and polling.
+    if (_taskRefresh case final current?) return current;
+    final refresh = _readTasks().whenComplete(() {
+      if (mounted) setState(() => _taskRefresh = null);
+    });
+    setState(() {
+      _taskRefresh = refresh;
+    });
+    return refresh;
+  }
+
+  Future<void> _readTasks() async {
+    while (mounted) {
+      final revision = _taskRevision;
+      try {
+        final result = await widget.warehouse.openTasks();
+        if (!mounted) return;
+        if (revision != _taskRevision) continue;
+        setState(() {
+          _tasks = result
+              .where((task) => !_resolved.contains(task.id))
+              .toList();
+          _error = null;
+        });
+      } on WarehouseError catch (error) {
+        if (!mounted) return;
+        if (revision != _taskRevision) continue;
+        setState(() => _error = error.message);
+      } on Object {
+        if (!mounted) return;
+        if (revision != _taskRevision) continue;
+        setState(() => _error = 'Не удалось прочитать задания.');
+      }
+      return;
     }
   }
 
@@ -259,22 +280,24 @@ class _WorkbenchState extends State<Workbench> {
           warehouse: widget.warehouse,
           pending: _pending,
           demo: widget.demo,
-          onCompleted: (result) => completed = result,
+          onResolved: (result) {
+            completed = result;
+            if (!mounted) return;
+            setState(() {
+              _resolved.add(task.id);
+              _tasks = _tasks.where((item) => item.id != task.id).toList();
+              _taskRevision++;
+              if (result != null) _stockRevision++;
+            });
+            unawaited(_reload());
+          },
           returnLabel: fromRoute ? 'Продолжить маршрут' : 'К заданиям',
         ),
       ),
     );
     if (!mounted) return completed;
-    setState(() {
-      if (completed != null) {
-        _tasks = _tasks.where((item) => item.id != task.id).toList();
-      }
-      if (_pending.containsKey(task.id)) {
-        _pendingTasks[task.id] = task;
-      } else {
-        _pendingTasks.remove(task.id);
-      }
-    });
+    // Discard any task snapshot requested before returning from the detail page.
+    setState(() => _taskRevision++);
     await _reload();
     return completed;
   }
@@ -288,7 +311,11 @@ class _WorkbenchState extends State<Workbench> {
 
   @override
   Widget build(BuildContext context) {
-    final tasks = {for (final task in _tasks) task.id: task, ..._pendingTasks};
+    final tasks = {
+      for (final task in _tasks) task.id: task,
+      for (final entry in _pending.entries) entry.key: entry.value.task,
+    };
+    final loading = _taskRefresh != null;
     final theme = Theme.of(context);
     return PopScope(
       canPop: _pending.isEmpty,
@@ -310,7 +337,7 @@ class _WorkbenchState extends State<Workbench> {
             if (_tab == 0)
               IconButton(
                 tooltip: 'Обновить',
-                onPressed: _loading ? null : _reload,
+                onPressed: loading ? null : _reload,
                 icon: const Icon(Icons.refresh),
               ),
           ],
@@ -329,7 +356,7 @@ class _WorkbenchState extends State<Workbench> {
                     style: theme.textTheme.headlineSmall,
                   ),
                   const SizedBox(height: 16),
-                  if (_loading) const LinearProgressIndicator(),
+                  if (loading) const LinearProgressIndicator(),
                   if (_error case final error?)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 12),
@@ -338,7 +365,7 @@ class _WorkbenchState extends State<Workbench> {
                         style: TextStyle(color: theme.colorScheme.error),
                       ),
                     ),
-                  if (tasks.isEmpty && !_loading && _error == null)
+                  if (tasks.isEmpty && !loading && _error == null)
                     const Text('Открытых заданий пока нет.'),
                   for (final task in tasks.values)
                     Card(
@@ -370,6 +397,7 @@ class _WorkbenchState extends State<Workbench> {
               tasks: tasks.values.toList(),
               active: _tab == 2,
               demoRoute: widget.demoRoute,
+              stockRevision: _stockRevision,
               openTask: (task) => _open(task, fromRoute: true),
               reloadTasks: _reload,
             ),

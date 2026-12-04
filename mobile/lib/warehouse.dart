@@ -84,6 +84,15 @@ class Confirmation {
   };
 }
 
+class ConfirmationAttempt {
+  ConfirmationAttempt(this.task, this.request);
+
+  final WarehouseTask task;
+  final Confirmation request;
+  bool outcomeUnknown = false;
+  WarehouseError? reconciliationError;
+}
+
 class WarehouseError implements Exception {
   const WarehouseError(this.code, this.message, {this.uncertain = false});
 
@@ -94,6 +103,7 @@ class WarehouseError implements Exception {
 
 abstract interface class Warehouse {
   Future<List<WarehouseTask>> openTasks();
+  Future<WarehouseTask?> task(String id);
   Future<List<MapCell>> mapCells();
   Future<Product> scan(String taskId, String code);
   Future<WarehouseTask> confirm(String taskId, Confirmation request);

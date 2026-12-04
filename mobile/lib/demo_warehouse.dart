@@ -105,6 +105,11 @@ class DemoWarehouse implements Warehouse {
       : [if (_completed.length < _plan.length) _plan[_completed.length]];
 
   @override
+  Future<WarehouseTask?> task(String id) async =>
+      _completed[id] ??
+      (await openTasks()).where((task) => task.id == id).firstOrNull;
+
+  @override
   Future<List<MapCell>> mapCells() async => [
     for (final entry in _stock.entries)
       (

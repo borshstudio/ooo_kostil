@@ -163,6 +163,10 @@ void main() {
 
       expect(find.text('Маршрут завершён'), findsOneWidget);
       expect(find.text('Перейти к отбору'), findsNothing);
+      final cellLabels = tester
+          .widgetList<Semantics>(find.byType(Semantics))
+          .map((widget) => widget.properties.label);
+      expect(cellLabels, containsAll(['A-3-3, Пусто', 'B-1-3, Пусто']));
     },
   );
 }

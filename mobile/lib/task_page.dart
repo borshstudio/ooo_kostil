@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:uuid/uuid.dart';
 
@@ -13,15 +12,15 @@ class TaskPage extends StatefulWidget {
     required this.warehouse,
     required this.pending,
     required this.demo,
-    this.onCompleted,
+    this.onResolved,
     this.returnLabel = 'К заданиям',
   });
 
   final WarehouseTask task;
   final Warehouse warehouse;
-  final Map<String, Confirmation> pending;
+  final Map<String, ConfirmationAttempt> pending;
   final bool demo;
-  final ValueChanged<WarehouseTask>? onCompleted;
+  final ValueChanged<WarehouseTask?>? onResolved;
   final String returnLabel;
 
   @override
@@ -29,21 +28,24 @@ class TaskPage extends StatefulWidget {
 }
 
 class _TaskPageState extends State<TaskPage> {
+  late WarehouseTask _task =
+      widget.pending[widget.task.id]?.task ?? widget.task;
+  ConfirmationAttempt? get _attempt => widget.pending[_task.id];
+
   late final _qty = TextEditingController(
-    text: (widget.pending[widget.task.id]?.quantity ?? widget.task.plannedQty)
-        .toString(),
+    text: (_attempt?.request.quantity ?? _task.plannedQty).toString(),
   );
-  late String? _verifiedCode = widget.pending[widget.task.id]?.code;
-  late String? _product = _verifiedCode == null
-      ? null
-      : widget.task.productName;
+  late String? _verifiedCode = _attempt?.request.code;
+  late String? _product = _verifiedCode == null ? null : _task.productName;
   bool _busy = false;
   bool _addressChecked = false;
   WarehouseTask? _completed;
-  String? _error;
+  String? _unavailable;
+  late String? _error = _attempt?.reconciliationError?.message;
   StockLocation? _alternative;
 
   Future<void> _scan(String code) async {
+    if (_busy || _attempt != null) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -51,9 +53,9 @@ class _TaskPageState extends State<TaskPage> {
       _product = null;
     });
     try {
-      final result = await widget.warehouse.scan(widget.task.id, code);
+      final result = await widget.warehouse.scan(_task.id, code);
       if (!mounted) return;
-      if (result.id != widget.task.productId) {
+      if (result.id != _task.productId) {
         throw WarehouseError(
           'WRONG_PRODUCT',
           'На этикетке другой товар: ${result.name}.',
@@ -64,7 +66,14 @@ class _TaskPageState extends State<TaskPage> {
         _verifiedCode = code;
       });
     } on WarehouseError catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (!mounted) return;
+      if (error.code == 'TASK_NOT_FOUND') {
+        _markUnavailable(error.message);
+      } else if (error.code == 'TASK_ALREADY_COMPLETED') {
+        await _readTaskAfterConflict(error);
+      } else {
+        setState(() => _error = error.message);
+      }
     } on Object {
       if (mounted) {
         setState(() => _error = 'Не удалось прочитать ответ проверки.');
@@ -75,16 +84,22 @@ class _TaskPageState extends State<TaskPage> {
   }
 
   Future<void> _openCamera() async {
+    setState(() {
+      _error = null;
+      _verifiedCode = null;
+      _product = null;
+    });
     final code = await Navigator.of(context)
         .push<String>(MaterialPageRoute(builder: (_) => const _ScanPage()));
     if (mounted && code != null) await _scan(code);
   }
 
   Future<void> _confirm() async {
-    final task = widget.task;
-    var request = widget.pending[task.id];
-    if (request == null) {
-      final quantity = int.tryParse(_qty.text);
+    if (_busy) return;
+    final task = _task;
+    var attempt = _attempt;
+    if (attempt == null) {
+      final quantity = int.tryParse(_qty.text, radix: 10);
       if (quantity == null || quantity <= 0) {
         setState(() => _error = 'Укажите положительное целое количество.');
         return;
@@ -95,45 +110,137 @@ class _TaskPageState extends State<TaskPage> {
         );
         return;
       }
-      request = Confirmation(
+      final request = Confirmation(
         key: const Uuid().v4(),
         quantity: quantity,
         from: task.from,
         to: task.to,
         code: _verifiedCode,
       );
-      widget.pending[task.id] = request;
+      attempt = ConfirmationAttempt(task, request);
+      widget.pending[task.id] = attempt;
     }
+    final request = attempt.request;
+    FocusScope.of(context).unfocus();
     setState(() {
       _busy = true;
       _error = null;
       _alternative = null;
     });
     try {
-      final taskDone = await widget.warehouse.confirm(task.id, request);
-      widget.pending.remove(task.id);
-      widget.onCompleted?.call(taskDone);
-      if (mounted) setState(() => _completed = taskDone);
-    } on WarehouseError catch (error) {
-      if (!error.uncertain) widget.pending.remove(task.id);
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        if (error.code == 'WRONG_PRODUCT' || error.code == 'UNKNOWN_CODE') {
-          _verifiedCode = null;
-          _product = null;
-        }
-      });
-      if (error.code == 'INSUFFICIENT_STOCK' && task.type == TaskType.pick) {
-        await _findAlternative(task, request.quantity);
+      if (attempt.reconciliationError case final conflict?) {
+        await _readTaskAfterConflict(conflict);
+      } else {
+        final taskDone = await widget.warehouse.confirm(task.id, request);
+        if (mounted) _markDone(taskDone);
       }
+    } on WarehouseError catch (error) {
+      if (mounted) await _handleConfirmError(attempt, error);
     } on Object {
+      attempt.outcomeUnknown = true;
       if (mounted) {
         setState(() => _error = 'Не удалось определить итог операции.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _handleConfirmError(
+    ConfirmationAttempt attempt,
+    WarehouseError error,
+  ) async {
+    switch (error.code) {
+      case 'TASK_ALREADY_COMPLETED':
+      case 'KEY_REUSED':
+        attempt.reconciliationError = error;
+        await _readTaskAfterConflict(error);
+        return;
+      case 'TASK_NOT_FOUND':
+        _markUnavailable(error.message);
+        return;
+    }
+
+    if (error.uncertain) attempt.outcomeUnknown = true;
+    // An auth or gateway error on a replay cannot settle the earlier request.
+    const definitiveRejections = {
+      'INVALID_QUANTITY',
+      'INVALID_ADDRESS',
+      'INVALID_IDEMPOTENCY_KEY',
+      'CELL_NOT_FOUND',
+      'PRODUCT_NOT_FOUND',
+      'UNKNOWN_CODE',
+      'WRONG_PRODUCT',
+      'INSUFFICIENT_STOCK',
+    };
+    if (!error.uncertain &&
+        (!attempt.outcomeUnknown ||
+            definitiveRejections.contains(error.code))) {
+      widget.pending.remove(_task.id);
+    }
+    setState(() {
+      _error = error.message;
+      if (error.code == 'WRONG_PRODUCT' || error.code == 'UNKNOWN_CODE') {
+        _verifiedCode = null;
+        _product = null;
+      }
+    });
+    if (error.code == 'INSUFFICIENT_STOCK' && _task.type == TaskType.pick) {
+      await _findAlternative(_task, attempt.request.quantity);
+    }
+  }
+
+  Future<void> _readTaskAfterConflict(WarehouseError conflict) async {
+    setState(() => _error = conflict.message);
+    try {
+      final latest = await widget.warehouse.task(_task.id);
+      if (!mounted) return;
+      if (latest == null) {
+        _markUnavailable(
+          '${conflict.message} Задание больше не доступно в 1С.',
+        );
+      } else if (latest.done) {
+        _markDone(latest);
+      } else if (conflict.code == 'KEY_REUSED') {
+        widget.pending.remove(_task.id);
+        setState(() {
+          _task = latest;
+          _qty.text = latest.plannedQty.toString();
+          _verifiedCode = null;
+          _product = null;
+          _addressChecked = false;
+          _error =
+              '${conflict.message} Задание открыто в 1С. Сверьте его данные заново.';
+        });
+      } else {
+        setState(
+          () => _error =
+              '${conflict.message} Состояние задания пока не удалось подтвердить.',
+        );
+      }
+    } on WarehouseError catch (error) {
+      if (mounted) {
+        setState(() => _error = '${conflict.message} ${error.message}');
+      }
+    } on Object {
+      if (mounted) {
+        setState(
+          () => _error = '${conflict.message} Не удалось сверить задание с 1С.',
+        );
+      }
+    }
+  }
+
+  void _markDone(WarehouseTask task) {
+    widget.pending.remove(task.id);
+    setState(() => _completed = task);
+    widget.onResolved?.call(task);
+  }
+
+  void _markUnavailable(String message) {
+    widget.pending.remove(_task.id);
+    setState(() => _unavailable = message);
+    widget.onResolved?.call(null);
   }
 
   Future<void> _findAlternative(WarehouseTask task, int quantity) async {
@@ -158,8 +265,9 @@ class _TaskPageState extends State<TaskPage> {
 
   @override
   Widget build(BuildContext context) {
-    final task = widget.task;
-    final pending = widget.pending.containsKey(task.id);
+    final task = _task;
+    final pending = _attempt != null;
+    final needsReconciliation = _attempt?.reconciliationError != null;
     final isPick = task.type == TaskType.pick;
     final locked = _busy || pending || _completed != null;
     final canConfirm =
@@ -200,6 +308,7 @@ class _TaskPageState extends State<TaskPage> {
                       'Выполнено · ${completed.actualQty} шт.',
                       style: theme.textTheme.titleLarge,
                     ),
+                    if (_error case final message?) Text(message),
                     const SizedBox(height: 12),
                     FilledButton(
                       onPressed: () => Navigator.pop(context),
@@ -208,7 +317,15 @@ class _TaskPageState extends State<TaskPage> {
                   ],
                 ),
               )
-            else ...[
+            else if (_unavailable case final message?) ...[
+              const SizedBox(height: 12),
+              Text(message, style: TextStyle(color: theme.colorScheme.error)),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(widget.returnLabel),
+              ),
+            ] else ...[
               const SizedBox(height: 12),
               if (isPick) ...[
                 OutlinedButton.icon(
@@ -227,6 +344,7 @@ class _TaskPageState extends State<TaskPage> {
                   ),
                 if (widget.demo && !pending)
                   ExpansionTile(
+                    key: const ValueKey('demo-scan-codes'),
                     tilePadding: EdgeInsets.zero,
                     title: const Text('Тестовые коды'),
                     children: [
@@ -250,7 +368,6 @@ class _TaskPageState extends State<TaskPage> {
                 controller: _qty,
                 enabled: !locked,
                 keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 decoration: const InputDecoration(
                   labelText: 'Фактическое количество',
                   suffixText: 'шт.',
@@ -287,10 +404,12 @@ class _TaskPageState extends State<TaskPage> {
                   ),
                 ),
               if (pending && !_busy)
-                const Padding(
-                  padding: EdgeInsets.only(top: 12),
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
                   child: Text(
-                    'Итог пока неизвестен. Повторите отправку, чтобы получить результат.',
+                    needsReconciliation
+                        ? 'Сначала проверьте состояние задания в 1С.'
+                        : 'Итог пока неизвестен. Повторите отправку, чтобы получить результат.',
                   ),
                 ),
               const SizedBox(height: 16),
@@ -299,6 +418,8 @@ class _TaskPageState extends State<TaskPage> {
                 child: Text(
                   _busy
                       ? 'Выполняется…'
+                      : needsReconciliation
+                      ? 'Проверить состояние'
                       : pending
                       ? 'Повторить отправку'
                       : 'Подтвердить операцию',

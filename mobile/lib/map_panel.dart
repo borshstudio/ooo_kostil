@@ -21,6 +21,7 @@ class MapPanel extends StatefulWidget {
     required this.tasks,
     required this.active,
     required this.demoRoute,
+    required this.stockRevision,
     required this.openTask,
     required this.reloadTasks,
   });
@@ -29,6 +30,7 @@ class MapPanel extends StatefulWidget {
   final List<WarehouseTask> tasks;
   final bool active;
   final bool demoRoute;
+  final int stockRevision;
   final Future<WarehouseTask?> Function(WarehouseTask) openTask;
   final Future<void> Function() reloadTasks;
 
@@ -41,7 +43,7 @@ class _MapPanelState extends State<MapPanel> {
   Set<String>? _selected;
   String? _lastAddress;
   bool _completedAny = false;
-  bool _loading = false;
+  Future<void>? _mapRefresh;
   String? _error;
 
   @override
@@ -53,27 +55,45 @@ class _MapPanelState extends State<MapPanel> {
   @override
   void didUpdateWidget(covariant MapPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.active && !oldWidget.active) unawaited(_loadMap());
+    if (widget.active &&
+        (!oldWidget.active ||
+            widget.stockRevision != oldWidget.stockRevision)) {
+      unawaited(_loadMap());
+    }
   }
 
-  Future<void> _loadMap() async {
-    if (_loading) return;
-    setState(() => _loading = true);
-    try {
-      final cells = await widget.warehouse.mapCells();
-      if (!mounted) return;
-      setState(() {
-        _layout = WarehouseLayout(cells);
-        _error = null;
-      });
-    } on WarehouseError catch (error) {
-      if (mounted) setState(() => _error = error.message);
-    } on Object {
-      if (mounted) {
+  Future<void> _loadMap() {
+    if (_mapRefresh case final current?) return current;
+    final refresh = _readMap().whenComplete(() {
+      if (mounted) setState(() => _mapRefresh = null);
+    });
+    setState(() {
+      _mapRefresh = refresh;
+    });
+    return refresh;
+  }
+
+  Future<void> _readMap() async {
+    while (mounted && widget.active) {
+      final revision = widget.stockRevision;
+      try {
+        final cells = await widget.warehouse.mapCells();
+        if (!mounted) return;
+        if (revision != widget.stockRevision) continue;
+        setState(() {
+          _layout = WarehouseLayout(cells);
+          _error = null;
+        });
+      } on WarehouseError catch (error) {
+        if (!mounted) return;
+        if (revision != widget.stockRevision) continue;
+        setState(() => _error = error.message);
+      } on Object {
+        if (!mounted) return;
+        if (revision != widget.stockRevision) continue;
         setState(() => _error = 'Не удалось прочитать карту склада.');
       }
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      return;
     }
   }
 
@@ -143,14 +163,14 @@ class _MapPanelState extends State<MapPanel> {
     if (!mounted || completed == null) return;
     setState(() {
       _selected = {...selected}..remove(task.id);
-      _lastAddress = task.from;
+      _lastAddress = completed.from;
       _completedAny = true;
     });
-    await _loadMap();
   }
 
   @override
   Widget build(BuildContext context) {
+    final loading = _mapRefresh != null;
     final layout = _layout;
     final picks = widget.tasks
         .where((task) => task.type == TaskType.pick && task.from != null)
@@ -200,14 +220,14 @@ class _MapPanelState extends State<MapPanel> {
                   child: const Text('Выбрать задания'),
                 ),
                 IconButton(
-                  onPressed: _loading ? null : _refresh,
+                  onPressed: loading ? null : _refresh,
                   tooltip: 'Обновить карту',
                   color: Colors.white,
                   icon: const Icon(Icons.refresh),
                 ),
               ],
             ),
-            if (_loading) const LinearProgressIndicator(),
+            if (loading) const LinearProgressIndicator(),
             if (_error case final message?)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),

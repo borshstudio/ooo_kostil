@@ -79,14 +79,73 @@ void main() {
       expect(recognizeCellAddress(phrase), 'A-1-1', reason: phrase);
     }
     expect(recognizeCellAddress('остатки в ячейке бэ два три'), 'B-2-3');
+    expect(recognizeCellAddress('остатки в ячейке В один двадцать'), 'B-1-20');
     expect(recognizeCellAddress('A-12-10'), 'A-12-10');
     expect(recognizeCellAddress('A-0-1'), isNull);
     expect(recognizeCellAddress('покажи остатки'), isNull);
   });
 
   testWidgets(
+    'cell lookup distinguishes invalid input, an empty cell, a missing address and no network',
+    (tester) async {
+      final visited = <String>[];
+      final warehouse = WarehouseApi(
+        Uri.parse('https://warehouse.test/demo/hs/wms/'),
+        username: 'worker',
+        password: 'test',
+        client: MockClient((request) async {
+          expect(request.url.path, startsWith('/demo/hs/wms/cells/'));
+          final address = request.url.pathSegments.last;
+          visited.add(address);
+          switch (address) {
+            case 'B-1-20':
+              return http.Response('{"address":"B-1-20","items":[]}', 200);
+            case 'A-1-21':
+              return http.Response('{"code":"CELL_NOT_FOUND"}', 404);
+            default:
+              throw http.ClientException('Offline');
+          }
+        }),
+      );
+      addTearDown(warehouse.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: VoicePanel(warehouse: warehouse, active: true)),
+        ),
+      );
+
+      Future<void> lookup(String phrase) async {
+        await tester.enterText(find.byType(TextField), phrase);
+        await tester.tap(find.byTooltip('Найти ячейку'));
+        await tester.pumpAndSettle();
+      }
+
+      await lookup('покажи остатки');
+      expect(find.textContaining('Адрес не распознан'), findsOneWidget);
+      expect(visited, isEmpty);
+      await lookup('В один двадцать');
+      expect(find.text('Ячейка B-1-20'), findsOneWidget);
+      expect(find.text('Ячейка пуста'), findsOneWidget);
+      await lookup('А-1-21');
+      expect(find.text('Такой ячейки нет на складе.'), findsOneWidget);
+      expect(find.text('Ячейка пуста'), findsNothing);
+      await lookup('А-1-1');
+      expect(
+        find.textContaining('Не удалось связаться с сервером 1С'),
+        findsOneWidget,
+      );
+      expect(visited, ['B-1-20', 'A-1-21', 'A-1-1']);
+    },
+  );
+
+  testWidgets(
     'demo handles all operations, scan errors and alternative stock',
     (tester) async {
+      tester.view.physicalSize = const Size(420, 950);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       Future<void> tap(String label) async {
         final target = find.text(label);
         await tester.ensureVisible(target);
@@ -114,6 +173,17 @@ void main() {
       await tap('Другой товар');
       expect(find.textContaining('другой товар:'), findsOneWidget);
       await tap('Адрес сверен');
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Подтвердить операцию'),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tap('Верный');
+      await tap('Другой товар');
+      expect(find.textContaining('Код проверен'), findsNothing);
       expect(
         tester
             .widget<FilledButton>(
@@ -183,6 +253,7 @@ void main() {
           requests.add(request);
           completed = true;
           if (requests.length == 1) throw http.ClientException('Lost response');
+          if (requests.length == 2) return http.Response('', 401);
         }
         return http.Response.bytes(utf8.encode(jsonEncode(response)), 200);
       }),
@@ -210,8 +281,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Повторить отправку'));
     await tester.pumpAndSettle();
+    expect(find.text('1С отклонила логин или пароль.'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+    await tester.tap(find.text('Повторить отправку'));
+    await tester.pumpAndSettle();
     expect(find.text('Выполнено · 3 шт.'), findsOneWidget);
-    expect(requests, hasLength(2));
+    expect(requests, hasLength(3));
+    expect(
+      requests.map((request) => request.headers['idempotency-key']).toSet(),
+      hasLength(1),
+    );
+    expect(requests.map((request) => request.body).toSet(), hasLength(1));
     expect(requests.first.headers['idempotency-key'], isNotEmpty);
     expect(
       requests.first.headers['idempotency-key'],

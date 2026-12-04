@@ -113,6 +113,7 @@ class _VoicePanelState extends State<VoicePanel> {
   }
 
   Future<void> _lookup(String phrase, {required bool speak}) async {
+    if (_busy || !widget.active) return;
     final address = recognizeCellAddress(phrase);
     setState(() {
       _listening = false;
@@ -124,8 +125,13 @@ class _VoicePanelState extends State<VoicePanel> {
           ? 'Адрес не распознан. Укажите ячейку, например А-1-1.'
           : null;
     });
-    if (address == null) return;
+    if (address == null) {
+      if (_usedAudio) unawaited(_stopAudio());
+      return;
+    }
     try {
+      if (_usedAudio) await _stopAudio();
+      if (!mounted) return;
       final result = await widget.warehouse.cell(address);
       if (!mounted) return;
       setState(() => _result = result);
