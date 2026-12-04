@@ -3,12 +3,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'warehouse.dart';
+import 'warehouse_theme.dart';
 
-const mapBorder = Color(0xffdfe5ec);
-const secondaryText = Color(0xff536478);
-const accent = Color(0xff1859d1);
-const occupiedColor = Color(0xffe6f4f1);
-const matchColor = Color(0xfffff0c8);
+const _emptyCell = Color(0xff282b2f);
+const _occupiedCell = Color(0xff263733);
+const _matchedCell = Color(0xff533620);
 
 class WarehouseMap extends StatelessWidget {
   const WarehouseMap({
@@ -38,15 +37,15 @@ class WarehouseMap extends StatelessWidget {
           spacing: 18,
           runSpacing: 8,
           children: [
-            _Legend('Свободна', Color(0xfff0f3f7)),
-            _Legend('Занята', occupiedColor),
-            _Legend('Найден товар', matchColor),
+            _Legend('Свободна', _emptyCell, secondaryText),
+            _Legend('Занята', _occupiedCell, teal),
+            _Legend('Найден товар', _matchedCell, amber),
           ],
         ),
         const SizedBox(height: 20),
         LayoutBuilder(
           builder: (context, constraints) {
-            final columns = constraints.maxWidth >= 660 && keys.length > 1
+            final columns = constraints.maxWidth >= 610 && keys.length > 1
                 ? 2
                 : 1;
             final zoneWidth =
@@ -76,9 +75,10 @@ class WarehouseMap extends StatelessWidget {
 }
 
 class _Legend extends StatelessWidget {
-  const _Legend(this.label, this.color);
+  const _Legend(this.label, this.color, this.stroke);
   final String label;
   final Color color;
+  final Color stroke;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -89,7 +89,7 @@ class _Legend extends StatelessWidget {
         height: 12,
         decoration: BoxDecoration(
           color: color,
-          border: Border.all(color: mapBorder),
+          border: Border.all(color: stroke),
           borderRadius: BorderRadius.circular(3),
         ),
       ),
@@ -119,12 +119,13 @@ class _Zone extends StatelessWidget {
     final rows = cells.map((cell) => cell.row).toSet().toList()..sort();
     final columns = cells.map((cell) => cell.column).toSet().toList()..sort();
     final locations = {for (final cell in cells) (cell.row, cell.column): cell};
+    final occupied = cells.where((cell) => cell.occupied).length;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xfff8fafc),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: mapBorder),
+        color: insetSurface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: panelBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -138,16 +139,24 @@ class _Zone extends StatelessWidget {
                 ),
               ),
               Text(
-                '${cells.length} ячеек',
+                '$occupied / ${cells.length} занято',
                 style: const TextStyle(color: secondaryText, fontSize: 12),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 9),
+          LinearProgressIndicator(
+            value: occupied / cells.length,
+            minHeight: 3,
+            color: teal,
+            backgroundColor: raisedSurface,
+            borderRadius: BorderRadius.circular(2),
+          ),
+          const SizedBox(height: 13),
           LayoutBuilder(
             builder: (context, constraints) {
               final cellWidth = math.max(
-                70.0,
+                64.0,
                 (constraints.maxWidth - (columns.length - 1) * 6) /
                     columns.length,
               );
@@ -210,17 +219,30 @@ class _CellTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = quantity != null
-        ? matchColor
+    final color = selected
+        ? accentDeep
+        : quantity != null
+        ? _matchedCell
         : cell.occupied
-        ? occupiedColor
-        : const Color(0xfff0f3f7);
+        ? _occupiedCell
+        : _emptyCell;
+    final edge = selected
+        ? accent
+        : quantity != null
+        ? const Color(0xff9f6b3b)
+        : cell.occupied
+        ? const Color(0xff405d55)
+        : panelBorder;
+    final statusColor = selected
+        ? accent
+        : quantity != null
+        ? amber
+        : cell.occupied
+        ? teal
+        : secondaryText;
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(8),
-      side: BorderSide(
-        color: selected ? accent : mapBorder,
-        width: selected ? 2 : 1,
-      ),
+      side: BorderSide(color: edge, width: selected ? 1.7 : 1),
     );
     return Semantics(
       button: true,
@@ -240,7 +262,7 @@ class _CellTile extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontWeight: FontWeight.w700,
-                  color: selected ? accent : null,
+                  color: primaryText,
                   fontSize: 12,
                 ),
               ),
@@ -250,7 +272,7 @@ class _CellTile extends StatelessWidget {
                     : cell.occupied
                     ? 'Занята'
                     : 'Свободна',
-                style: const TextStyle(color: secondaryText, fontSize: 10),
+                style: TextStyle(color: statusColor, fontSize: 10),
               ),
             ],
           ),

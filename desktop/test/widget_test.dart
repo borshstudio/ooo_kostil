@@ -52,6 +52,17 @@ class _UnavailableJournal extends DemoWarehouseApi {
       throw const WarehouseApiException('Журнал временно недоступен.');
 }
 
+class _LostCreateResponse extends DemoWarehouseApi {
+  var submissions = 0;
+
+  @override
+  Future<WarehouseTask> createTask(TaskDraft draft) async {
+    submissions++;
+    await super.createTask(draft);
+    throw const TaskSubmissionUncertain();
+  }
+}
+
 Future<void> _launch(WidgetTester tester, WarehouseApi api) async {
   tester.view.physicalSize = const Size(1280, 800);
   tester.view.devicePixelRatio = 1;
@@ -62,6 +73,39 @@ Future<void> _launch(WidgetTester tester, WarehouseApi api) async {
 }
 
 void main() {
+  testWidgets('Потерянный ответ ведёт к проверке списка без второго POST', (
+    tester,
+  ) async {
+    final api = _LostCreateResponse();
+    await _launch(tester, api);
+    await tester.enterText(find.byType(TextField), 'фильтр');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A-1-1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Выдать задание'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextFormField), '1000000000');
+    await tester.tap(find.text('Создать задание'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Введите целое число от 1 до 999 999 999.'),
+      findsOneWidget,
+    );
+    expect(api.submissions, 0);
+
+    await tester.enterText(find.byType(TextFormField), '5');
+    await tester.tap(find.text('Создать задание'));
+    await tester.pumpAndSettle();
+    expect(find.text('Создать задание'), findsNothing);
+    await tester.tap(find.text('Проверить задания'));
+    await tester.pumpAndSettle();
+    expect(find.text('Складские задания'), findsOneWidget);
+    expect(find.text('DEMO-001'), findsOneWidget);
+    expect(api.submissions, 1);
+  });
+
   testWidgets(
     'Карточка задания показывает факт и позволяет прогнать демоподтверждение',
     (tester) async {

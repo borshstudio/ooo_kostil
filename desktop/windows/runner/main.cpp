@@ -27,7 +27,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"smart_warehouse_desktop", origin, size)) {
+  if (!window.Create(L"\u0423\u043C\u043D\u044B\u0439\u0421\u043A\u043B\u0430\u0434",
+                     origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

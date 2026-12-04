@@ -15,6 +15,7 @@ enum OperationType {
 }
 
 typedef Json = Map<String, dynamic>;
+const maxPlannedQuantity = 999999999;
 
 class Product {
   const Product(this.id, this.name);

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -23,11 +24,55 @@ class WarehouseApiException implements Exception {
   final String? code;
 }
 
+class TaskSubmissionUncertain extends WarehouseApiException {
+  const TaskSubmissionUncertain()
+    : super(
+        'Сервер не подтвердил создание задания. Проверьте список заданий перед повторной отправкой.',
+      );
+}
+
 class HttpWarehouseApi implements WarehouseApi {
-  HttpWarehouseApi(this.baseUrl, {http.Client? client})
-    : _client = client ?? http.Client();
+  factory HttpWarehouseApi(
+    Uri baseUrl, {
+    required String username,
+    required String password,
+    http.Client? client,
+  }) {
+    if (parseBaseUrl(baseUrl.toString()) == null) {
+      throw ArgumentError('Некорректный адрес HTTP-сервиса 1С.');
+    }
+    if (username.trim().isEmpty || username.contains(':') || password.isEmpty) {
+      throw ArgumentError('Укажите логин и пароль 1С.');
+    }
+    final authorization =
+        'Basic ${base64Encode(utf8.encode('$username:$password'))}';
+    return HttpWarehouseApi._(baseUrl, authorization, client ?? http.Client());
+  }
+
+  HttpWarehouseApi._(this.baseUrl, this._authorization, this._client);
+
+  static Uri? parseBaseUrl(String input) {
+    final url = Uri.tryParse(input.trim());
+    if (url == null ||
+        url.host.isEmpty ||
+        url.userInfo.isNotEmpty ||
+        url.hasQuery ||
+        url.hasFragment) {
+      return null;
+    }
+    final host = url.host.toLowerCase();
+    final loopback =
+        host == 'localhost' ||
+        (InternetAddress.tryParse(host)?.isLoopback ?? false);
+    if (url.scheme != 'https' && !(url.scheme == 'http' && loopback)) {
+      return null;
+    }
+    final path = url.path.replaceFirst(RegExp(r'/+$'), '');
+    return path.endsWith('/hs/wms') ? url : null;
+  }
 
   final Uri baseUrl;
+  final String _authorization;
   final http.Client _client;
 
   Future<Object?> _request(
@@ -44,7 +89,8 @@ class HttpWarehouseApi implements WarehouseApi {
       queryParameters: query,
     );
     final request = http.Request(body == null ? 'GET' : 'POST', uri)
-      ..headers['Accept'] = 'application/json';
+      ..headers['Accept'] = 'application/json'
+      ..headers['Authorization'] = _authorization;
     request.followRedirects = false;
     if (body != null) {
       request.headers['Content-Type'] = 'application/json; charset=utf-8';
@@ -57,19 +103,45 @@ class HttpWarehouseApi implements WarehouseApi {
           .then(http.Response.fromStream)
           .timeout(const Duration(seconds: 8));
       if (result.statusCode < 200 || result.statusCode >= 300) {
+        if (result.statusCode == 401) {
+          throw const WarehouseApiException(
+            '1С отклонила логин или пароль.',
+            code: 'UNAUTHORIZED',
+          );
+        }
+        if (body != null &&
+            (result.statusCode == 408 || result.statusCode >= 500)) {
+          throw const TaskSubmissionUncertain();
+        }
         final error = _readError(result.bodyBytes);
+        final message = error?['message'];
+        final code = error?['code'];
         throw WarehouseApiException(
-          error?['message'] as String? ??
-              'Сервер ответил с ошибкой (${result.statusCode}).',
-          code: error?['code'] as String?,
+          message is String
+              ? message
+              : switch (result.statusCode) {
+                  403 => 'У учётной записи 1С нет доступа к этой операции.',
+                  _ => 'Сервер ответил с ошибкой (${result.statusCode}).',
+                },
+          code: code is String
+              ? code
+              : result.statusCode == 403
+              ? 'FORBIDDEN'
+              : null,
         );
       }
       return jsonDecode(utf8.decode(result.bodyBytes));
     } on TimeoutException {
+      if (body != null) throw const TaskSubmissionUncertain();
       throw const WarehouseApiException('Сервер не ответил вовремя.');
     } on http.ClientException {
+      if (body != null) throw const TaskSubmissionUncertain();
+      throw const WarehouseApiException('Не удалось подключиться к серверу.');
+    } on IOException {
+      if (body != null) throw const TaskSubmissionUncertain();
       throw const WarehouseApiException('Не удалось подключиться к серверу.');
     } on FormatException {
+      if (body != null) throw const TaskSubmissionUncertain();
       throw const WarehouseApiException('Сервер вернул некорректный JSON.');
     }
   }
@@ -115,10 +187,17 @@ class HttpWarehouseApi implements WarehouseApi {
   Future<List<WarehouseTask>> tasks() => _list('tasks', WarehouseTask.fromJson);
 
   @override
-  Future<WarehouseTask> createTask(TaskDraft draft) async =>
-      WarehouseTask.fromJson(
+  Future<WarehouseTask> createTask(TaskDraft draft) async {
+    try {
+      return WarehouseTask.fromJson(
         await _request(['tasks'], body: draft.toJson()) as Json,
       );
+    } on TypeError {
+      throw const TaskSubmissionUncertain();
+    } on StateError {
+      throw const TaskSubmissionUncertain();
+    }
+  }
 
   @override
   Future<List<WarehouseOperation>> operations() =>
@@ -217,9 +296,9 @@ class DemoWarehouseApi implements WarehouseApi {
     if (product == null) {
       throw const WarehouseApiException('Товар отсутствует в каталоге.');
     }
-    if (draft.quantity <= 0) {
+    if (draft.quantity <= 0 || draft.quantity > maxPlannedQuantity) {
       throw const WarehouseApiException(
-        'Укажите положительное целое количество.',
+        'Укажите целое количество от 1 до 999 999 999.',
         code: 'INVALID_QUANTITY',
       );
     }
@@ -265,9 +344,9 @@ class DemoWarehouseApi implements WarehouseApi {
         code: 'TASK_ALREADY_COMPLETED',
       );
     }
-    if (quantity <= 0) {
+    if (quantity <= 0 || quantity > task.plannedQuantity) {
       throw const WarehouseApiException(
-        'Укажите положительное целое количество.',
+        'Фактическое количество должно быть от 1 до планового.',
         code: 'INVALID_QUANTITY',
       );
     }

@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'warehouse.dart';
 import 'warehouse_api.dart';
 
+enum TaskDialogAction { reviewTasks }
+
 class TaskDialog extends StatefulWidget {
   const TaskDialog({
     super.key,
@@ -33,6 +35,7 @@ class _TaskDialogState extends State<TaskDialog> {
   late Future<List<Product>> _products;
   Future<List<StockPosition>?>? _stock;
   bool _sending = false;
+  bool _submissionUncertain = false;
   String? _error;
 
   @override
@@ -70,6 +73,7 @@ class _TaskDialogState extends State<TaskDialog> {
       if (!mounted) return;
       setState(() {
         _sending = false;
+        _submissionUncertain = error is TaskSubmissionUncertain;
         _error = error is WarehouseApiException
             ? error.message
             : 'Не удалось получить подтверждение от сервера.';
@@ -268,10 +272,14 @@ class _TaskDialogState extends State<TaskDialog> {
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                       onChanged: (_) => setState(() {}),
-                      validator: (value) =>
-                          (int.tryParse(value ?? '') ?? 0) <= 0
-                          ? 'Введите положительное целое число'
-                          : null,
+                      validator: (value) {
+                        final number = int.tryParse(value ?? '');
+                        return number == null ||
+                                number < 1 ||
+                                number > maxPlannedQuantity
+                            ? 'Введите целое число от 1 до 999 999 999.'
+                            : null;
+                      },
                     ),
                     if (_type.requiresFrom) ...[
                       const SizedBox(height: 14),
@@ -306,16 +314,23 @@ class _TaskDialogState extends State<TaskDialog> {
       actions: [
         TextButton(
           onPressed: _sending ? null : () => Navigator.pop(context),
-          child: const Text('Отмена'),
+          child: Text(_submissionUncertain ? 'Закрыть' : 'Отмена'),
         ),
-        FilledButton(
-          onPressed: _sending
-              ? null
-              : () {
-                  if (_form.currentState != null) _submit();
-                },
-          child: Text(_sending ? 'Создаём…' : 'Создать задание'),
-        ),
+        if (_submissionUncertain)
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(context, TaskDialogAction.reviewTasks),
+            child: const Text('Проверить задания'),
+          )
+        else
+          FilledButton(
+            onPressed: _sending
+                ? null
+                : () {
+                    if (_form.currentState != null) _submit();
+                  },
+            child: Text(_sending ? 'Создаём…' : 'Создать задание'),
+          ),
       ],
     ),
   );

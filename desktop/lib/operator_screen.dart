@@ -7,12 +7,19 @@ import 'task_dialog.dart';
 import 'warehouse.dart';
 import 'warehouse_api.dart';
 import 'warehouse_map.dart';
+import 'warehouse_theme.dart';
 
 class OperatorScreen extends StatefulWidget {
-  const OperatorScreen({super.key, required this.api, required this.isDemo});
+  const OperatorScreen({
+    super.key,
+    required this.api,
+    required this.isDemo,
+    this.onDisconnect,
+  });
 
   final WarehouseApi api;
   final bool isDemo;
+  final VoidCallback? onDisconnect;
 
   @override
   State<OperatorScreen> createState() => _OperatorScreenState();
@@ -295,7 +302,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
     if (_taskOpen || _cells.isEmpty) return;
     _taskOpen = true;
     try {
-      final task = await showDialog<WarehouseTask>(
+      final result = await showDialog<Object>(
         context: context,
         barrierDismissible: false,
         builder: (_) => TaskDialog(
@@ -305,7 +312,15 @@ class _OperatorScreenState extends State<OperatorScreen> {
           product: _product,
         ),
       );
-      if (!mounted || task == null) return;
+      if (!mounted || result == null) return;
+      if (result == TaskDialogAction.reviewTasks) {
+        _taskSearch.clear();
+        setState(() => _taskFilter = _TaskFilter.all);
+        _navigate(_Section.tasks);
+        await _refreshUpdatedWarehouse();
+        return;
+      }
+      final task = result as WarehouseTask;
       _recordTask(task);
       if (_section == _Section.tasks) _taskSearch.clear();
       setState(() => _lastTask = task);
@@ -333,7 +348,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
                 const SizedBox(height: 2),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 22, 24, 30),
+                  padding: const EdgeInsets.fromLTRB(22, 18, 22, 26),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -413,10 +428,10 @@ class _OperatorScreenState extends State<OperatorScreen> {
   );
 
   Widget _header() => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+    padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
     decoration: const BoxDecoration(
-      color: Colors.white,
-      border: Border(bottom: BorderSide(color: mapBorder)),
+      color: navigationSurface,
+      border: Border(bottom: BorderSide(color: panelBorder)),
     ),
     child: Row(
       children: [
@@ -425,13 +440,24 @@ class _OperatorScreenState extends State<OperatorScreen> {
             _section.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+            style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
           ),
         ),
-        if (widget.isDemo)
-          const Text(
-            'Деморежим',
-            style: TextStyle(color: secondaryText, fontSize: 12),
+        if (MediaQuery.sizeOf(context).width >= 630)
+          _ConnectionBadge(
+            label: widget.isDemo
+                ? 'Деморежим'
+                : _overviewError != null
+                ? 'Связь недоступна'
+                : _lastUpdate == null
+                ? 'Подключение'
+                : '1С на связи',
+            color: widget.isDemo || _overviewError != null ? amber : teal,
+          )
+        else if (widget.isDemo)
+          const Tooltip(
+            message: 'Деморежим',
+            child: Icon(Icons.science_outlined, color: amber, size: 18),
           ),
         const SizedBox(width: 8),
         IconButton(
@@ -439,6 +465,12 @@ class _OperatorScreenState extends State<OperatorScreen> {
           onPressed: _refreshing ? null : _refresh,
           icon: const Icon(Icons.refresh),
         ),
+        if (widget.onDisconnect != null)
+          IconButton(
+            tooltip: 'Отключиться от 1С',
+            onPressed: widget.onDisconnect,
+            icon: const Icon(Icons.logout),
+          ),
         const SizedBox(width: 6),
         FilledButton.icon(
           onPressed: _cells.isEmpty ? null : () => _newTask(),
@@ -456,15 +488,17 @@ class _OperatorScreenState extends State<OperatorScreen> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _summaryPage(),
+          const SizedBox(height: 14),
           _searchPanel(),
-          const SizedBox(height: 16),
-          if (constraints.maxWidth >= 810)
+          const SizedBox(height: 14),
+          if (constraints.maxWidth >= 780)
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(child: map),
                 const SizedBox(width: 16),
-                SizedBox(width: 275, child: details),
+                SizedBox(width: 245, child: details),
               ],
             )
           else ...[
@@ -479,53 +513,65 @@ class _OperatorScreenState extends State<OperatorScreen> {
 
   Widget _summaryPage() {
     final occupied = _cells.where((cell) => cell.occupied).length;
-    return Wrap(
-      spacing: 16,
-      runSpacing: 16,
-      children: [
-        _summaryCard(
-          'Занятые ячейки',
-          _lastUpdate == null ? null : occupied,
-          _Section.map,
-        ),
-        _summaryCard(
-          'Свободные ячейки',
-          _lastUpdate == null ? null : _cells.length - occupied,
-          _Section.map,
-        ),
-        _summaryCard(
-          'Открытые задания',
-          _tasksLoaded ? _tasks.where((task) => task.isOpen).length : null,
-          _Section.tasks,
-        ),
-        _summaryCard(
-          'Выполненные задания',
-          _tasksLoaded ? _tasks.where((task) => task.isDone).length : null,
-          _Section.tasks,
-        ),
-      ],
+    final metrics = [
+      (
+        'Занятые ячейки',
+        _lastUpdate == null ? null : occupied,
+        Icons.warehouse_outlined,
+        teal,
+        _Section.map,
+      ),
+      (
+        'Свободные ячейки',
+        _lastUpdate == null ? null : _cells.length - occupied,
+        Icons.grid_view_rounded,
+        secondaryText,
+        _Section.map,
+      ),
+      (
+        'Открытые задания',
+        _tasksLoaded ? _tasks.where((task) => task.isOpen).length : null,
+        Icons.pending_actions_outlined,
+        accent,
+        _Section.tasks,
+      ),
+      (
+        'Выполненные задания',
+        _tasksLoaded ? _tasks.where((task) => task.isDone).length : null,
+        Icons.task_alt_rounded,
+        amber,
+        _Section.tasks,
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = constraints.maxWidth >= 720
+            ? 4
+            : constraints.maxWidth >= 344
+            ? 2
+            : 1;
+        const gap = 12.0;
+        final width = (constraints.maxWidth - (columns - 1) * gap) / columns;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final (label, value, icon, color, target) in metrics)
+              SizedBox(
+                width: width,
+                child: _MetricCard(
+                  label: label,
+                  value: value,
+                  icon: icon,
+                  color: color,
+                  onTap: _section == target ? null : () => _navigate(target),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
-
-  Widget _summaryCard(String label, int? value, _Section target) => SizedBox(
-    width: 215,
-    child: _Panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: const TextStyle(color: secondaryText)),
-          Text(
-            value?.toString() ?? '—',
-            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
-          ),
-          TextButton(
-            onPressed: () => _navigate(target),
-            child: Text(target.title),
-          ),
-        ],
-      ),
-    ),
-  );
 
   Widget _catalogPage() {
     final product = _product;
@@ -792,19 +838,13 @@ class _OperatorScreenState extends State<OperatorScreen> {
   );
 
   Widget _mapPanel() {
-    final occupied = _cells.where((cell) => cell.occupied).length;
     return _Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text('Схема ячеек', style: _panelTitle),
-          const SizedBox(height: 4),
+          const SizedBox(height: 12),
           if (_cells.isNotEmpty) ...[
-            Text(
-              'Всего ${_cells.length} · занято $occupied · свободно ${_cells.length - occupied}',
-              style: const TextStyle(color: secondaryText),
-            ),
-            const SizedBox(height: 14),
             WarehouseMap(
               cells: _cells,
               selectedAddress: _address,
@@ -990,11 +1030,110 @@ class _Panel extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(18),
     decoration: BoxDecoration(
-      color: Colors.white,
-      border: Border.all(color: mapBorder),
-      borderRadius: BorderRadius.circular(15),
+      color: panelSurface,
+      border: Border.all(color: panelBorder),
+      borderRadius: BorderRadius.circular(12),
     ),
     child: child,
+  );
+}
+
+class _MetricCard extends StatelessWidget {
+  const _MetricCard({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final int? value;
+  final IconData icon;
+  final Color color;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: const BorderSide(color: panelBorder),
+    );
+    return Material(
+      color: panelSurface,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: secondaryText,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      value?.toString() ?? '—',
+                      style: const TextStyle(
+                        fontSize: 29,
+                        height: 1.1,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 35,
+                height: 35,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: .12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(icon, size: 18, color: color),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ConnectionBadge extends StatelessWidget {
+  const _ConnectionBadge({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    decoration: BoxDecoration(
+      color: insetSurface,
+      border: Border.all(color: panelBorder),
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.circle, size: 6, color: color),
+        const SizedBox(width: 7),
+        Text(label, style: const TextStyle(color: secondaryText, fontSize: 12)),
+      ],
+    ),
   );
 }
 
@@ -1026,9 +1165,12 @@ class _Navigation extends StatelessWidget {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 1050;
     return Container(
-      width: wide ? 188 : 64,
-      color: const Color(0xff14253d),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 18),
+      width: wide ? 198 : 64,
+      decoration: const BoxDecoration(
+        color: navigationSurface,
+        border: Border(right: BorderSide(color: panelBorder)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 16),
       child: Column(
         children: [
           Row(
@@ -1036,12 +1178,21 @@ class _Navigation extends StatelessWidget {
                 ? MainAxisAlignment.start
                 : MainAxisAlignment.center,
             children: [
-              const Padding(
-                padding: EdgeInsets.all(6),
-                child: Icon(
+              Container(
+                width: 36,
+                height: 36,
+                margin: EdgeInsets.only(
+                  left: wide ? 4 : 0,
+                  right: wide ? 9 : 0,
+                ),
+                decoration: BoxDecoration(
+                  color: accent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(
                   Icons.warehouse_outlined,
-                  color: Color(0xffa4c7ff),
-                  size: 27,
+                  color: onAccent,
+                  size: 21,
                 ),
               ),
               if (wide)
@@ -1051,7 +1202,7 @@ class _Navigation extends StatelessWidget {
                     child: Text(
                       'УмныйСклад',
                       style: TextStyle(
-                        color: Colors.white,
+                        color: primaryText,
                         fontWeight: FontWeight.w800,
                         fontSize: 17,
                       ),
@@ -1060,11 +1211,41 @@ class _Navigation extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 24),
-          for (final target in _Section.values) ...[
-            _item(wide, target),
-            const SizedBox(height: 6),
-          ],
+          const SizedBox(height: 20),
+          const Divider(height: 1, color: panelBorder),
+          const SizedBox(height: 10),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                for (final target in _Section.values) ...[
+                  _item(wide, target),
+                  const SizedBox(height: 5),
+                ],
+              ],
+            ),
+          ),
+          const Divider(height: 20, color: panelBorder),
+          if (wide)
+            const Row(
+              children: [
+                SizedBox(width: 10),
+                Icon(Icons.badge_outlined, size: 18, color: secondaryText),
+                SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Оператор склада',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: secondaryText, fontSize: 12),
+                  ),
+                ),
+              ],
+            )
+          else
+            const Tooltip(
+              message: 'Оператор склада',
+              child: Icon(Icons.badge_outlined, size: 18, color: secondaryText),
+            ),
         ],
       ),
     );
@@ -1079,13 +1260,13 @@ class _Navigation extends StatelessWidget {
         selected: selected,
         child: TextButton(
           style: TextButton.styleFrom(
-            backgroundColor: selected ? const Color(0xff294568) : null,
-            foregroundColor: selected ? Colors.white : const Color(0xffccdaeb),
+            backgroundColor: selected ? accentDeep : null,
+            foregroundColor: selected ? accent : secondaryText,
             padding: EdgeInsets.symmetric(
-              horizontal: wide ? 12 : 0,
-              vertical: 13,
+              horizontal: wide ? 10 : 0,
+              vertical: 10,
             ),
-            minimumSize: Size(wide ? 170 : 48, 46),
+            minimumSize: Size(wide ? 170 : 45, 42),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(8),
             ),
