@@ -40,6 +40,10 @@ class _OperatorScreenState extends State<OperatorScreen> {
   Product? _product;
   WarehouseTask? _lastTask;
   DateTime? _lastUpdate;
+  DateTime? _journalUpdatedAt;
+  DateTime? _tasksUpdatedAt;
+  DateTime? _cellUpdatedAt;
+  DateTime? _stockUpdatedAt;
   String? _overviewError;
   String? _journalError;
   String? _tasksError;
@@ -50,11 +54,9 @@ class _OperatorScreenState extends State<OperatorScreen> {
   bool _refreshing = false;
   bool _refreshAfterMutation = false;
   bool _searching = false;
-  bool _stockReady = false;
   _Section _section = _Section.map;
   _TaskFilter _taskFilter = _TaskFilter.all;
   OperationType? _journalType;
-  bool _tasksLoaded = false;
   bool _taskOpen = false;
   int _cellRequest = 0;
   int _searchRequest = 0;
@@ -88,6 +90,9 @@ class _OperatorScreenState extends State<OperatorScreen> {
         _loadTasks(),
         if (_address case final address?) _loadCell(address),
         if (_product case final product?) _loadStock(product),
+        if (_searchError != null &&
+            (_section == _Section.catalog || _section == _Section.map))
+          _search(_query.text.trim(), ++_searchRequest),
       ]);
     } finally {
       if (mounted) {
@@ -118,6 +123,8 @@ class _OperatorScreenState extends State<OperatorScreen> {
             !cells.any((cell) => cell.address == _address)) {
           _address = null;
           _items = null;
+          _cellUpdatedAt = null;
+          _cellError = null;
           _cellRequest++;
         }
       });
@@ -140,6 +147,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
       setState(() {
         _operations = operations;
         _journalError = null;
+        _journalUpdatedAt = DateTime.now();
       });
     } catch (error) {
       if (mounted) {
@@ -157,8 +165,12 @@ class _OperatorScreenState extends State<OperatorScreen> {
       if (!mounted || request != _taskRequest) return;
       setState(() {
         _tasks = tasks;
-        _tasksLoaded = true;
+        _tasksUpdatedAt = DateTime.now();
         _tasksError = null;
+        if (_lastTask case final recent?) {
+          _lastTask =
+              tasks.where((task) => task.id == recent.id).firstOrNull ?? recent;
+        }
       });
     } catch (error) {
       if (!mounted || request != _taskRequest) return;
@@ -206,6 +218,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
     setState(() {
       _address = address;
       _items = null;
+      _cellUpdatedAt = null;
       _cellError = null;
     });
     _loadCell(address);
@@ -219,6 +232,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
       setState(() {
         _items = items;
         _cellError = null;
+        _cellUpdatedAt = DateTime.now();
       });
     } catch (error) {
       if (!mounted || request != _cellRequest) return;
@@ -236,7 +250,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
     setState(() {
       _product = null;
       _stock = {};
-      _stockReady = false;
+      _stockUpdatedAt = null;
       _products = [];
       _searchError = null;
       _stockError = null;
@@ -255,6 +269,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
       if (!mounted || request != _searchRequest) return;
       setState(() {
         _products = products;
+        _searchError = null;
         _searching = false;
       });
       if (products.length == 1) _selectProduct(products.single);
@@ -271,7 +286,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
     setState(() {
       _product = product;
       _stock = {};
-      _stockReady = false;
+      _stockUpdatedAt = null;
       _stockError = null;
     });
     _loadStock(product);
@@ -288,7 +303,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
             if (position.quantity > 0) position.address: position.quantity,
         };
         _stockError = null;
-        _stockReady = true;
+        _stockUpdatedAt = DateTime.now();
       });
     } catch (error) {
       if (!mounted || request != _stockRequest) return;
@@ -355,9 +370,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
                       if (_overviewError case final error?) ...[
                         _Notice(
                           icon: Icons.cloud_off_outlined,
-                          text: _lastUpdate == null
-                              ? error
-                              : '$error Последнее обновление: ${_time(_lastUpdate!)}.',
+                          text: _withLastUpdate(error, _lastUpdate),
                           action: TextButton(
                             onPressed: _refresh,
                             child: const Text('Повторить'),
@@ -398,7 +411,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
                         if (_journalError case final error?) ...[
                           _Notice(
                             icon: Icons.cloud_off_outlined,
-                            text: error,
+                            text: _withLastUpdate(error, _journalUpdatedAt),
                             action: TextButton(
                               onPressed: _refresh,
                               child: const Text('Повторить'),
@@ -406,7 +419,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
                           ),
                           const SizedBox(height: 14),
                         ],
-                        if (_journalError == null || _operations.isNotEmpty)
+                        if (_journalError == null || _journalUpdatedAt != null)
                           _journalPanel(),
                       ] else
                         switch (_section) {
@@ -530,14 +543,18 @@ class _OperatorScreenState extends State<OperatorScreen> {
       ),
       (
         'Открытые задания',
-        _tasksLoaded ? _tasks.where((task) => task.isOpen).length : null,
+        _tasksUpdatedAt != null
+            ? _tasks.where((task) => task.isOpen).length
+            : null,
         Icons.pending_actions_outlined,
         accent,
         _Section.tasks,
       ),
       (
         'Выполненные задания',
-        _tasksLoaded ? _tasks.where((task) => task.isDone).length : null,
+        _tasksUpdatedAt != null
+            ? _tasks.where((task) => task.isDone).length
+            : null,
         Icons.task_alt_rounded,
         amber,
         _Section.tasks,
@@ -623,12 +640,12 @@ class _OperatorScreenState extends State<OperatorScreen> {
                 Text(product.name, style: _panelTitle),
                 const SizedBox(height: 8),
                 if (_stockError case final error?)
-                  Text(error)
-                else if (!_stockReady)
-                  const Text('Загружаем остатки…')
-                else if (_stock.isEmpty)
-                  const Text('Товара сейчас нет в ячейках.')
-                else ...[
+                  Text(_withLastUpdate(error, _stockUpdatedAt)),
+                if (_stockUpdatedAt == null && _stockError == null)
+                  const Text('Загружаем остатки…'),
+                if (_stockUpdatedAt != null && _stock.isEmpty)
+                  const Text('Товара сейчас нет в ячейках.'),
+                if (_stock.isNotEmpty) ...[
                   Text(
                     'Всего: ${_stock.values.fold(0, (total, value) => total + value)} шт.',
                   ),
@@ -676,7 +693,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
         if (_tasksError case final error?) ...[
           _Notice(
             icon: Icons.cloud_off_outlined,
-            text: error,
+            text: _withLastUpdate(error, _tasksUpdatedAt),
             action: TextButton(
               onPressed: _refresh,
               child: const Text('Повторить'),
@@ -711,7 +728,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
               const SizedBox(height: 8),
               if (visible.isEmpty)
                 Text(
-                  _tasksLoaded
+                  _tasksUpdatedAt != null
                       ? 'В этом списке пока нет заданий.'
                       : 'Ожидание данных заданий…',
                 )
@@ -813,10 +830,10 @@ class _OperatorScreenState extends State<OperatorScreen> {
                   ),
               ],
             ),
-            if (_product != null)
+            if (_product != null) ...[
               if (_stockError case final error?)
-                Text(error)
-              else if (_stock.isNotEmpty)
+                Text(_withLastUpdate(error, _stockUpdatedAt)),
+              if (_stock.isNotEmpty)
                 Wrap(
                   spacing: 8,
                   children: [
@@ -827,10 +844,11 @@ class _OperatorScreenState extends State<OperatorScreen> {
                       ),
                   ],
                 )
-              else if (_stockReady)
+              else if (_stockUpdatedAt != null)
                 const Text('Товара сейчас нет в ячейках.')
-              else
+              else if (_stockError == null)
                 const Text('Загружаем остатки…'),
+            ],
           ],
         ],
       ],
@@ -879,11 +897,9 @@ class _OperatorScreenState extends State<OperatorScreen> {
         else ...[
           if (_cellError case final error?) ...[
             Text(
-              error,
+              _withLastUpdate(error, _cellUpdatedAt),
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
-            if (_items != null)
-              const Text('Показаны последние полученные данные.'),
           ],
           if (_items case final items?)
             if (items.isEmpty)
@@ -945,7 +961,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
           const SizedBox(height: 8),
           if (operations.isEmpty)
             Text(
-              _lastUpdate == null
+              _journalUpdatedAt == null
                   ? 'Ожидание данных склада…'
                   : 'В этом списке пока нет операций.',
             )
@@ -1013,6 +1029,9 @@ enum _TaskFilter {
     done => task.isDone,
   };
 }
+
+String _withLastUpdate(String message, DateTime? at) =>
+    at == null ? message : '$message Последнее обновление: ${_time(at)}.';
 
 String _time(DateTime date) =>
     '${_twoDigits(date.hour)}:${_twoDigits(date.minute)}:${_twoDigits(date.second)}';

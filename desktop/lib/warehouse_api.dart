@@ -88,9 +88,15 @@ class HttpWarehouseApi implements WarehouseApi {
       pathSegments: [...prefix, ...path],
       queryParameters: query,
     );
-    final request = http.Request(body == null ? 'GET' : 'POST', uri)
-      ..headers['Accept'] = 'application/json'
-      ..headers['Authorization'] = _authorization;
+    final abort = Completer<void>();
+    final request =
+        http.AbortableRequest(
+            body == null ? 'GET' : 'POST',
+            uri,
+            abortTrigger: abort.future,
+          )
+          ..headers['Accept'] = 'application/json'
+          ..headers['Authorization'] = _authorization;
     request.followRedirects = false;
     if (body != null) {
       request.headers['Content-Type'] = 'application/json; charset=utf-8';
@@ -101,7 +107,13 @@ class HttpWarehouseApi implements WarehouseApi {
       final result = await _client
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 8));
+          .timeout(
+            const Duration(seconds: 8),
+            onTimeout: () {
+              abort.complete();
+              throw TimeoutException('HTTP API deadline exceeded');
+            },
+          );
       if (result.statusCode < 200 || result.statusCode >= 300) {
         if (result.statusCode == 401) {
           throw const WarehouseApiException(
@@ -121,28 +133,52 @@ class HttpWarehouseApi implements WarehouseApi {
               ? message
               : switch (result.statusCode) {
                   403 => 'У учётной записи 1С нет доступа к этой операции.',
+                  404 =>
+                    'Маршрут API не найден. Проверьте адрес публикации 1С.',
+                  >= 300 && < 400 =>
+                    'Сервер перенаправил запрос. Проверьте адрес публикации 1С.',
                   _ => 'Сервер ответил с ошибкой (${result.statusCode}).',
                 },
           code: code is String
               ? code
-              : result.statusCode == 403
-              ? 'FORBIDDEN'
-              : null,
+              : switch (result.statusCode) {
+                  403 => 'FORBIDDEN',
+                  404 => 'ROUTE_NOT_FOUND',
+                  >= 300 && < 400 => 'REDIRECT',
+                  _ => 'HTTP_${result.statusCode}',
+                },
         );
       }
       return jsonDecode(utf8.decode(result.bodyBytes));
     } on TimeoutException {
       if (body != null) throw const TaskSubmissionUncertain();
-      throw const WarehouseApiException('Сервер не ответил вовремя.');
+      throw const WarehouseApiException(
+        'Сервер не ответил вовремя.',
+        code: 'TIMEOUT',
+      );
+    } on TlsException {
+      throw const WarehouseApiException(
+        'Не удалось установить защищённое соединение с 1С. Проверьте HTTPS-адрес и сертификат стенда.',
+        code: 'TLS_FAILURE',
+      );
     } on http.ClientException {
       if (body != null) throw const TaskSubmissionUncertain();
-      throw const WarehouseApiException('Не удалось подключиться к серверу.');
+      throw const WarehouseApiException(
+        'Не удалось подключиться к серверу. Проверьте сеть и адрес стенда.',
+        code: 'CONNECTION_FAILURE',
+      );
     } on IOException {
       if (body != null) throw const TaskSubmissionUncertain();
-      throw const WarehouseApiException('Не удалось подключиться к серверу.');
+      throw const WarehouseApiException(
+        'Не удалось подключиться к серверу. Проверьте сеть и адрес стенда.',
+        code: 'CONNECTION_FAILURE',
+      );
     } on FormatException {
       if (body != null) throw const TaskSubmissionUncertain();
-      throw const WarehouseApiException('Сервер вернул некорректный JSON.');
+      throw const WarehouseApiException(
+        'Сервер вернул некорректный JSON.',
+        code: 'INVALID_RESPONSE',
+      );
     }
   }
 
@@ -160,9 +196,28 @@ class HttpWarehouseApi implements WarehouseApi {
     T Function(Json) parse, {
     Map<String, String>? query,
   }) async {
-    final data = await _request([path], query: query) as List;
-    return data.map((item) => parse(item as Json)).toList();
+    final data = await _request([path], query: query);
+    return _decode(
+      () => (data as List).map((item) => parse(item as Json)).toList(),
+    );
   }
+
+  T _decode<T>(T Function() decode) {
+    try {
+      return decode();
+    } on TypeError {
+      throw _invalidResponse;
+    } on FormatException {
+      throw _invalidResponse;
+    } on StateError {
+      throw _invalidResponse;
+    }
+  }
+
+  static const _invalidResponse = WarehouseApiException(
+    'Ответ сервера не соответствует формату API 1С.',
+    code: 'INVALID_RESPONSE',
+  );
 
   @override
   Future<List<Product>> products(String query) =>
@@ -173,10 +228,12 @@ class HttpWarehouseApi implements WarehouseApi {
 
   @override
   Future<List<CellItem>> cellItems(String address) async {
-    final result = await _request(['cells', address]) as Json;
-    return (result['items'] as List)
-        .map((item) => CellItem.fromJson(item as Json))
-        .toList();
+    final result = await _request(['cells', address]);
+    return _decode(
+      () => ((result as Json)['items'] as List)
+          .map((item) => CellItem.fromJson(item as Json))
+          .toList(),
+    );
   }
 
   @override
@@ -188,13 +245,18 @@ class HttpWarehouseApi implements WarehouseApi {
 
   @override
   Future<WarehouseTask> createTask(TaskDraft draft) async {
-    try {
-      return WarehouseTask.fromJson(
-        await _request(['tasks'], body: draft.toJson()) as Json,
+    if (draft.quantity < 1 || draft.quantity > maxPlannedQuantity) {
+      throw const WarehouseApiException(
+        'Укажите целое количество от 1 до 999 999 999.',
+        code: 'INVALID_QUANTITY',
       );
-    } on TypeError {
-      throw const TaskSubmissionUncertain();
-    } on StateError {
+    }
+    final response = await _request(['tasks'], body: draft.toJson());
+    try {
+      return _decode<WarehouseTask>(
+        () => WarehouseTask.fromJson(response as Json),
+      );
+    } on WarehouseApiException {
       throw const TaskSubmissionUncertain();
     }
   }

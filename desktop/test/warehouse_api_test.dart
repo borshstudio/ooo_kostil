@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,6 +9,66 @@ import 'package:smart_warehouse_desktop/warehouse.dart';
 import 'package:smart_warehouse_desktop/warehouse_api.dart';
 
 void main() {
+  test(
+    'Чтение различает сбой TLS, потерю сети, тайм-аут, HTML и неожиданный JSON',
+    () async {
+      final client = MockClient(
+        (request) async => switch (request.url.queryParameters['query']) {
+          'tls' => throw const HandshakeException('fixture'),
+          'network' => throw const SocketException('fixture'),
+          'timeout' => throw TimeoutException('fixture'),
+          'unavailable' => http.Response('<html>Forbidden</html>', 403),
+          'route' => http.Response('<html>Not Found</html>', 404),
+          'redirect' => http.Response('', 302, headers: {'location': '/other'}),
+          'invalid-json' => http.Response('<html>Tunnel</html>', 200),
+          _ => http.Response('{"cells":[]}', 200),
+        },
+      );
+      final api = HttpWarehouseApi(
+        Uri.parse('https://warehouse.example/hs/wms'),
+        username: 'operator',
+        password: 'fixture-password',
+        client: client,
+      );
+      addTearDown(api.close);
+
+      final errorCodes = {
+        'tls': 'TLS_FAILURE',
+        'network': 'CONNECTION_FAILURE',
+        'timeout': 'TIMEOUT',
+        'unavailable': 'FORBIDDEN',
+        'route': 'ROUTE_NOT_FOUND',
+        'redirect': 'REDIRECT',
+        'invalid-json': 'INVALID_RESPONSE',
+        'invalid-shape': 'INVALID_RESPONSE',
+      };
+      for (final entry in errorCodes.entries) {
+        await expectLater(
+          api.products(entry.key),
+          throwsA(
+            isA<WarehouseApiException>().having(
+              (error) => error.code,
+              'code',
+              entry.value,
+            ),
+          ),
+        );
+      }
+
+      await expectLater(
+        api.createTask(
+          const TaskDraft(
+            type: OperationType.putaway,
+            productId: 'p1',
+            quantity: 5,
+            to: 'A-1-1',
+          ),
+        ),
+        throwsA(isA<TaskSubmissionUncertain>()),
+      );
+    },
+  );
+
   test('Адрес стенда разрешает HTTPS и HTTP только у loopback', () {
     final parse = HttpWarehouseApi.parseBaseUrl;
     expect(parse('https://warehouse.example/demo/hs/wms/'), isNotNull);

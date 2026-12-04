@@ -63,6 +63,17 @@ class _LostCreateResponse extends DemoWarehouseApi {
   }
 }
 
+class _FlakyStock extends DemoWarehouseApi {
+  bool offline = false;
+  int quantity = 12;
+
+  @override
+  Future<List<StockPosition>> stock(String productId) async {
+    if (offline) throw const WarehouseApiException('Остатки недоступны.');
+    return [StockPosition('A-1-3', quantity)];
+  }
+}
+
 Future<void> _launch(WidgetTester tester, WarehouseApi api) async {
   tester.view.physicalSize = const Size(1280, 800);
   tester.view.devicePixelRatio = 1;
@@ -73,6 +84,34 @@ Future<void> _launch(WidgetTester tester, WarehouseApi api) async {
 }
 
 void main() {
+  testWidgets(
+    'Остатки сохраняются при обрыве и перечитываются после восстановления',
+    (tester) async {
+      final api = _FlakyStock();
+      await _launch(tester, api);
+      await tester.enterText(find.byType(TextField), 'фильтр');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.text('A-1-3 · 12 шт.'), findsOneWidget);
+
+      api.offline = true;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Остатки недоступны. Последнее обновление:'),
+        findsOneWidget,
+      );
+      expect(find.text('A-1-3 · 12 шт.'), findsOneWidget);
+
+      api.offline = false;
+      api.quantity = 9;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Остатки недоступны.'), findsNothing);
+      expect(find.text('A-1-3 · 9 шт.'), findsOneWidget);
+    },
+  );
+
   testWidgets('Потерянный ответ ведёт к проверке списка без второго POST', (
     tester,
   ) async {
