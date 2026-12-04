@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'task_details.dart';
 import 'task_dialog.dart';
 import 'warehouse.dart';
 import 'warehouse_api.dart';
@@ -19,10 +20,12 @@ class OperatorScreen extends StatefulWidget {
 
 class _OperatorScreenState extends State<OperatorScreen> {
   final _query = TextEditingController();
+  final _taskSearch = TextEditingController();
   Timer? _poll;
   Timer? _debounce;
   List<WarehouseCell> _cells = [];
   List<WarehouseOperation> _operations = [];
+  List<WarehouseTask> _tasks = [];
   List<CellItem>? _items;
   List<Product> _products = [];
   Map<String, int> _stock = {};
@@ -32,17 +35,24 @@ class _OperatorScreenState extends State<OperatorScreen> {
   DateTime? _lastUpdate;
   String? _overviewError;
   String? _journalError;
+  String? _tasksError;
+  String? _selectedTaskId;
   String? _cellError;
   String? _searchError;
   String? _stockError;
   bool _refreshing = false;
+  bool _refreshAfterMutation = false;
   bool _searching = false;
   bool _stockReady = false;
-  bool _journal = false;
+  _Section _section = _Section.map;
+  _TaskFilter _taskFilter = _TaskFilter.all;
+  OperationType? _journalType;
+  bool _tasksLoaded = false;
   bool _taskOpen = false;
   int _cellRequest = 0;
   int _searchRequest = 0;
   int _stockRequest = 0;
+  int _taskRequest = 0;
 
   @override
   void initState() {
@@ -56,6 +66,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
     _poll?.cancel();
     _debounce?.cancel();
     _query.dispose();
+    _taskSearch.dispose();
     widget.api.close();
     super.dispose();
   }
@@ -67,11 +78,18 @@ class _OperatorScreenState extends State<OperatorScreen> {
       await Future.wait([
         _loadMap(),
         _loadJournal(),
+        _loadTasks(),
         if (_address case final address?) _loadCell(address),
         if (_product case final product?) _loadStock(product),
       ]);
     } finally {
-      if (mounted) setState(() => _refreshing = false);
+      if (mounted) {
+        setState(() => _refreshing = false);
+        if (_refreshAfterMutation) {
+          _refreshAfterMutation = false;
+          unawaited(_refresh());
+        }
+      }
     }
   }
 
@@ -125,6 +143,55 @@ class _OperatorScreenState extends State<OperatorScreen> {
     }
   }
 
+  Future<void> _loadTasks() async {
+    final request = ++_taskRequest;
+    try {
+      final tasks = await widget.api.tasks();
+      if (!mounted || request != _taskRequest) return;
+      setState(() {
+        _tasks = tasks;
+        _tasksLoaded = true;
+        _tasksError = null;
+      });
+    } catch (error) {
+      if (!mounted || request != _taskRequest) return;
+      setState(
+        () => _tasksError = _message(error, 'Не удалось обновить задания.'),
+      );
+    }
+  }
+
+  void _recordTask(WarehouseTask task) {
+    _taskRequest++;
+    setState(() {
+      _tasks = [task, ..._tasks.where((current) => current.id != task.id)];
+      _selectedTaskId = task.id;
+      if (!_taskFilter.includes(task)) _taskFilter = _TaskFilter.all;
+      if (task.isDone && _lastTask?.id == task.id) _lastTask = null;
+    });
+  }
+
+  Future<void> _refreshUpdatedWarehouse() async {
+    if (_refreshing) {
+      _refreshAfterMutation = true;
+      return;
+    }
+    await _refresh();
+  }
+
+  void _navigate(_Section section) {
+    if (_section == section) return;
+    setState(() => _section = section);
+    if (section == _Section.catalog && _query.text.trim().isEmpty) {
+      _scheduleSearch('');
+    }
+  }
+
+  void _openMapAt(String address) {
+    _navigate(_Section.map);
+    _selectCell(address);
+  }
+
   String _message(Object error, String fallback) =>
       error is WarehouseApiException ? error.message : fallback;
 
@@ -166,9 +233,9 @@ class _OperatorScreenState extends State<OperatorScreen> {
       _products = [];
       _searchError = null;
       _stockError = null;
-      _searching = query.isNotEmpty;
+      _searching = query.isNotEmpty || _section == _Section.catalog;
     });
-    if (query.isEmpty) return;
+    if (!_searching) return;
     _debounce = Timer(
       const Duration(milliseconds: 275),
       () => _search(query, request),
@@ -239,11 +306,13 @@ class _OperatorScreenState extends State<OperatorScreen> {
         ),
       );
       if (!mounted || task == null) return;
+      _recordTask(task);
+      if (_section == _Section.tasks) _taskSearch.clear();
       setState(() => _lastTask = task);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Задание ${task.id} · ${task.statusLabel}')),
       );
-      await _refresh();
+      await _refreshUpdatedWarehouse();
     } finally {
       _taskOpen = false;
     }
@@ -253,10 +322,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
   Widget build(BuildContext context) => Scaffold(
     body: Row(
       children: [
-        _Navigation(
-          journal: _journal,
-          onSelect: (journal) => setState(() => _journal = journal),
-        ),
+        _Navigation(section: _section, onSelect: _navigate),
         Expanded(
           child: Column(
             children: [
@@ -289,15 +355,31 @@ class _OperatorScreenState extends State<OperatorScreen> {
                           icon: Icons.check_circle_outline,
                           text:
                               'Задание ${task.id} создано · ${task.statusLabel}',
-                          action: IconButton(
-                            tooltip: 'Закрыть уведомление',
-                            onPressed: () => setState(() => _lastTask = null),
-                            icon: const Icon(Icons.close, size: 18),
+                          action: Wrap(
+                            children: [
+                              TextButton(
+                                onPressed: () {
+                                  _taskSearch.clear();
+                                  setState(() {
+                                    _selectedTaskId = task.id;
+                                    _taskFilter = _TaskFilter.all;
+                                  });
+                                  _navigate(_Section.tasks);
+                                },
+                                child: const Text('Открыть'),
+                              ),
+                              IconButton(
+                                tooltip: 'Закрыть уведомление',
+                                onPressed: () =>
+                                    setState(() => _lastTask = null),
+                                icon: const Icon(Icons.close, size: 18),
+                              ),
+                            ],
                           ),
                         ),
                         const SizedBox(height: 14),
                       ],
-                      if (_journal) ...[
+                      if (_section == _Section.journal) ...[
                         if (_journalError case final error?) ...[
                           _Notice(
                             icon: Icons.cloud_off_outlined,
@@ -312,7 +394,13 @@ class _OperatorScreenState extends State<OperatorScreen> {
                         if (_journalError == null || _operations.isNotEmpty)
                           _journalPanel(),
                       ] else
-                        _warehousePage(),
+                        switch (_section) {
+                          _Section.overview => _summaryPage(),
+                          _Section.map => _warehousePage(),
+                          _Section.catalog => _catalogPage(),
+                          _Section.tasks => _tasksPage(),
+                          _Section.journal => const SizedBox.shrink(),
+                        },
                     ],
                   ),
                 ),
@@ -334,7 +422,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
       children: [
         Expanded(
           child: Text(
-            _journal ? 'Журнал операций' : 'Карта склада',
+            _section.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
@@ -389,28 +477,275 @@ class _OperatorScreenState extends State<OperatorScreen> {
     },
   );
 
+  Widget _summaryPage() {
+    final occupied = _cells.where((cell) => cell.occupied).length;
+    return Wrap(
+      spacing: 16,
+      runSpacing: 16,
+      children: [
+        _summaryCard(
+          'Занятые ячейки',
+          _lastUpdate == null ? null : occupied,
+          _Section.map,
+        ),
+        _summaryCard(
+          'Свободные ячейки',
+          _lastUpdate == null ? null : _cells.length - occupied,
+          _Section.map,
+        ),
+        _summaryCard(
+          'Открытые задания',
+          _tasksLoaded ? _tasks.where((task) => task.isOpen).length : null,
+          _Section.tasks,
+        ),
+        _summaryCard(
+          'Выполненные задания',
+          _tasksLoaded ? _tasks.where((task) => task.isDone).length : null,
+          _Section.tasks,
+        ),
+      ],
+    );
+  }
+
+  Widget _summaryCard(String label, int? value, _Section target) => SizedBox(
+    width: 215,
+    child: _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(color: secondaryText)),
+          Text(
+            value?.toString() ?? '—',
+            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+          ),
+          TextButton(
+            onPressed: () => _navigate(target),
+            child: Text(target.title),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _catalogPage() {
+    final product = _product;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _searchInput(),
+              const SizedBox(height: 12),
+              if (_searching)
+                const Text('Загружаем товары…')
+              else if (_searchError case final error?)
+                Row(
+                  children: [
+                    Expanded(child: Text(error)),
+                    TextButton(
+                      onPressed: () => _scheduleSearch(_query.text),
+                      child: const Text('Повторить'),
+                    ),
+                  ],
+                )
+              else if (_products.isEmpty)
+                const Text('Товары не найдены.')
+              else
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    for (final item in _products)
+                      ChoiceChip(
+                        label: Text(item.name),
+                        selected: item.id == product?.id,
+                        onSelected: (_) => _selectProduct(item),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+        if (product != null) ...[
+          const SizedBox(height: 16),
+          _Panel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(product.name, style: _panelTitle),
+                const SizedBox(height: 8),
+                if (_stockError case final error?)
+                  Text(error)
+                else if (!_stockReady)
+                  const Text('Загружаем остатки…')
+                else if (_stock.isEmpty)
+                  const Text('Товара сейчас нет в ячейках.')
+                else ...[
+                  Text(
+                    'Всего: ${_stock.values.fold(0, (total, value) => total + value)} шт.',
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final position in _stock.entries)
+                        ActionChip(
+                          label: Text(
+                            '${position.key} · ${position.value} шт.',
+                          ),
+                          onPressed: () {
+                            _query.text = product.name;
+                            _products = [product];
+                            _openMapAt(position.key);
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _tasksPage() {
+    final query = _taskSearch.text.trim().toLowerCase();
+    final visible = _tasks
+        .where(
+          (task) =>
+              _taskFilter.includes(task) &&
+              (task.id.toLowerCase().contains(query) ||
+                  task.productName.toLowerCase().contains(query)),
+        )
+        .toList();
+    final selected = _tasks
+        .where((task) => task.id == _selectedTaskId)
+        .firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_tasksError case final error?) ...[
+          _Notice(
+            icon: Icons.cloud_off_outlined,
+            text: error,
+            action: TextButton(
+              onPressed: _refresh,
+              child: const Text('Повторить'),
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        _Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _taskSearch,
+                decoration: const InputDecoration(
+                  labelText: 'Номер задания или товар',
+                  prefixIcon: Icon(Icons.search),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final filter in _TaskFilter.values)
+                    ChoiceChip(
+                      label: Text(filter.label),
+                      selected: filter == _taskFilter,
+                      onSelected: (_) => setState(() => _taskFilter = filter),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (visible.isEmpty)
+                Text(
+                  _tasksLoaded
+                      ? 'В этом списке пока нет заданий.'
+                      : 'Ожидание данных заданий…',
+                )
+              else
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: DataTable(
+                    showCheckboxColumn: false,
+                    columns: const [
+                      DataColumn(label: Text('Номер')),
+                      DataColumn(label: Text('Операция')),
+                      DataColumn(label: Text('Товар')),
+                      DataColumn(label: Text('Статус')),
+                      DataColumn(label: Text('План'), numeric: true),
+                    ],
+                    rows: [
+                      for (final task in visible)
+                        DataRow(
+                          selected: task.id == _selectedTaskId,
+                          onSelectChanged: (_) =>
+                              setState(() => _selectedTaskId = task.id),
+                          cells: [
+                            DataCell(Text(task.id)),
+                            DataCell(Text(task.type.label)),
+                            DataCell(Text(task.productName)),
+                            DataCell(Text(task.statusLabel)),
+                            DataCell(Text('${task.plannedQuantity} шт.')),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (selected != null && visible.contains(selected)) ...[
+          const SizedBox(height: 16),
+          _Panel(
+            child: TaskDetails(
+              task: selected,
+              demo: widget.isDemo && widget.api is DemoWarehouseApi
+                  ? widget.api as DemoWarehouseApi
+                  : null,
+              onDemoCompleted: (task) {
+                if (!mounted) return;
+                _recordTask(task);
+                unawaited(_refreshUpdatedWarehouse());
+              },
+              onOpenCell: _openMapAt,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _searchInput() => TextField(
+    controller: _query,
+    onChanged: _scheduleSearch,
+    decoration: InputDecoration(
+      labelText: 'Поиск товара по названию',
+      prefixIcon: const Icon(Icons.search),
+      suffixIcon: _query.text.isEmpty
+          ? null
+          : IconButton(
+              tooltip: 'Очистить поиск',
+              icon: const Icon(Icons.close),
+              onPressed: () {
+                _query.clear();
+                _scheduleSearch('');
+              },
+            ),
+    ),
+  );
+
   Widget _searchPanel() => _Panel(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TextField(
-          controller: _query,
-          onChanged: _scheduleSearch,
-          decoration: InputDecoration(
-            labelText: 'Поиск товара по названию',
-            prefixIcon: const Icon(Icons.search),
-            suffixIcon: _query.text.isEmpty
-                ? null
-                : IconButton(
-                    tooltip: 'Очистить поиск',
-                    icon: const Icon(Icons.close),
-                    onPressed: () {
-                      _query.clear();
-                      _scheduleSearch('');
-                    },
-                  ),
-          ),
-        ),
+        _searchInput(),
         if (_query.text.trim().isNotEmpty) ...[
           const SizedBox(height: 10),
           if (_searching)
@@ -543,45 +878,101 @@ class _OperatorScreenState extends State<OperatorScreen> {
     ),
   );
 
-  Widget _journalPanel() => _Panel(
-    child: _operations.isEmpty
-        ? Text(
-            _lastUpdate == null
-                ? 'Ожидание данных склада…'
-                : 'Выполненных операций пока нет.',
-          )
-        : SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: DataTable(
-              columns: const [
-                DataColumn(label: Text('Время')),
-                DataColumn(label: Text('Операция')),
-                DataColumn(label: Text('Товар')),
-                DataColumn(label: Text('Откуда')),
-                DataColumn(label: Text('Куда')),
-                DataColumn(label: Text('Факт'), numeric: true),
-              ],
-              rows: [
-                for (final operation in _operations)
-                  DataRow(
-                    cells: [
-                      DataCell(
-                        Text(_dateTime(operation.completedAt.toLocal())),
-                      ),
-                      DataCell(Text(operation.type.label)),
-                      DataCell(Text(operation.productName)),
-                      DataCell(Text(operation.from ?? '—')),
-                      DataCell(Text(operation.to ?? '—')),
-                      DataCell(Text('${operation.quantity} шт.')),
-                    ],
-                  ),
-              ],
-            ),
+  Widget _journalPanel() {
+    final operations = _operations.where(
+      (item) => _journalType == null || item.type == _journalType,
+    );
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            children: [
+              ChoiceChip(
+                label: const Text('Все операции'),
+                selected: _journalType == null,
+                onSelected: (_) => setState(() => _journalType = null),
+              ),
+              for (final type in OperationType.values)
+                ChoiceChip(
+                  label: Text(type.label),
+                  selected: type == _journalType,
+                  onSelected: (_) => setState(() => _journalType = type),
+                ),
+            ],
           ),
-  );
+          const SizedBox(height: 8),
+          if (operations.isEmpty)
+            Text(
+              _lastUpdate == null
+                  ? 'Ожидание данных склада…'
+                  : 'В этом списке пока нет операций.',
+            )
+          else
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(
+                columns: const [
+                  DataColumn(label: Text('Время')),
+                  DataColumn(label: Text('Операция')),
+                  DataColumn(label: Text('Товар')),
+                  DataColumn(label: Text('Откуда')),
+                  DataColumn(label: Text('Куда')),
+                  DataColumn(label: Text('Факт'), numeric: true),
+                ],
+                rows: [
+                  for (final operation in operations)
+                    DataRow(
+                      cells: [
+                        DataCell(
+                          Text(_dateTime(operation.completedAt.toLocal())),
+                        ),
+                        DataCell(Text(operation.type.label)),
+                        DataCell(Text(operation.productName)),
+                        DataCell(Text(operation.from ?? '—')),
+                        DataCell(Text(operation.to ?? '—')),
+                        DataCell(Text('${operation.quantity} шт.')),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 const _panelTitle = TextStyle(fontSize: 19, fontWeight: FontWeight.w700);
+
+enum _Section {
+  overview('Сводка', 'Сводка склада', Icons.space_dashboard_outlined),
+  map('Карта склада', 'Карта склада', Icons.grid_view_rounded),
+  catalog('Товары и остатки', 'Товары и остатки', Icons.inventory_2_outlined),
+  tasks('Задания', 'Складские задания', Icons.assignment_outlined),
+  journal('Журнал', 'Журнал операций', Icons.receipt_long_outlined);
+
+  const _Section(this.label, this.title, this.icon);
+  final String label;
+  final String title;
+  final IconData icon;
+}
+
+enum _TaskFilter {
+  all('Все задания'),
+  open('Открытые'),
+  done('Выполненные');
+
+  const _TaskFilter(this.label);
+  final String label;
+
+  bool includes(WarehouseTask task) => switch (this) {
+    all => true,
+    open => task.isOpen,
+    done => task.isDone,
+  };
+}
 
 String _time(DateTime date) =>
     '${_twoDigits(date.hour)}:${_twoDigits(date.minute)}:${_twoDigits(date.second)}';
@@ -627,9 +1018,9 @@ class _Notice extends StatelessWidget {
 }
 
 class _Navigation extends StatelessWidget {
-  const _Navigation({required this.journal, required this.onSelect});
-  final bool journal;
-  final ValueChanged<bool> onSelect;
+  const _Navigation({required this.section, required this.onSelect});
+  final _Section section;
+  final ValueChanged<_Section> onSelect;
 
   @override
   Widget build(BuildContext context) {
@@ -670,16 +1061,18 @@ class _Navigation extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 24),
-          _item(wide, Icons.grid_view_rounded, 'Карта склада', false),
-          const SizedBox(height: 6),
-          _item(wide, Icons.receipt_long_outlined, 'Журнал', true),
+          for (final target in _Section.values) ...[
+            _item(wide, target),
+            const SizedBox(height: 6),
+          ],
         ],
       ),
     );
   }
 
-  Widget _item(bool wide, IconData icon, String label, bool target) {
-    final selected = target == journal;
+  Widget _item(bool wide, _Section target) {
+    final selected = target == section;
+    final label = target.label;
     return Tooltip(
       message: label,
       child: Semantics(
@@ -701,7 +1094,7 @@ class _Navigation extends StatelessWidget {
           child: Row(
             mainAxisSize: wide ? MainAxisSize.max : MainAxisSize.min,
             children: [
-              Icon(icon, size: 19, semanticLabel: wide ? null : label),
+              Icon(target.icon, size: 19, semanticLabel: wide ? null : label),
               if (wide) ...[
                 const SizedBox(width: 9),
                 Flexible(

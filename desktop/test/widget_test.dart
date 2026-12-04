@@ -62,6 +62,59 @@ Future<void> _launch(WidgetTester tester, WarehouseApi api) async {
 }
 
 void main() {
+  testWidgets(
+    'Карточка задания показывает факт и позволяет прогнать демоподтверждение',
+    (tester) async {
+      final api = DemoWarehouseApi();
+      final task = await api.createTask(
+        const TaskDraft(
+          type: OperationType.putaway,
+          productId: 'p1',
+          quantity: 10,
+          to: 'A-1-1',
+        ),
+      );
+      await _launch(tester, api);
+      await tester.tap(find.text('Задания'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(task.id));
+      await tester.pumpAndSettle();
+      expect(find.text('План: 10 шт.'), findsOneWidget);
+
+      await tester.tap(find.text('Имитировать выполнение'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Подтвердить в деморежиме'));
+      await tester.pumpAndSettle();
+      expect(find.text('Факт: 10 шт.'), findsOneWidget);
+      await tester.tap(find.text('Проверить повторное подтверждение'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Задание уже выполнено. Остатки сохранены.'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Куда: A-1-1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ячейка A-1-1'), findsOneWidget);
+      expect(find.text('10 шт.'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Каталог связывает остатки товара с ячейкой на карте', (
+    tester,
+  ) async {
+    await _launch(tester, DemoWarehouseApi());
+    await tester.tap(find.text('Товары и остатки'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Фильтр воздушный'));
+    await tester.pumpAndSettle();
+    expect(find.text('Всего: 36 шт.'), findsOneWidget);
+    await tester.tap(find.text('B-1-1 · 24 шт.'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ячейка B-1-1'), findsOneWidget);
+  });
+
   testWidgets('Карта доступна при ошибке загрузки журнала', (tester) async {
     await _launch(tester, _UnavailableJournal());
 
@@ -156,9 +209,21 @@ void main() {
         tester.widget<DataTable>(find.byType(DataTable)).rows,
         hasLength(3),
       );
-      expect(find.text('Размещение'), findsOneWidget);
-      expect(find.text('Перемещение'), findsOneWidget);
-      expect(find.text('Отбор'), findsOneWidget);
+      for (final operation in ['Размещение', 'Перемещение', 'Отбор']) {
+        expect(
+          find.descendant(
+            of: find.byType(DataTable),
+            matching: find.text(operation),
+          ),
+          findsOneWidget,
+        );
+      }
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Отбор'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<DataTable>(find.byType(DataTable)).rows,
+        hasLength(1),
+      );
     },
   );
 

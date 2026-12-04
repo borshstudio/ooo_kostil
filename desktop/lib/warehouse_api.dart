@@ -10,6 +10,7 @@ abstract interface class WarehouseApi {
   Future<List<WarehouseCell>> cells();
   Future<List<CellItem>> cellItems(String address);
   Future<List<StockPosition>> stock(String productId);
+  Future<List<WarehouseTask>> tasks();
   Future<WarehouseTask> createTask(TaskDraft draft);
   Future<List<WarehouseOperation>> operations();
   void close();
@@ -111,6 +112,9 @@ class HttpWarehouseApi implements WarehouseApi {
       _list('stock', StockPosition.fromJson, query: {'productId': productId});
 
   @override
+  Future<List<WarehouseTask>> tasks() => _list('tasks', WarehouseTask.fromJson);
+
+  @override
   Future<WarehouseTask> createTask(TaskDraft draft) async =>
       WarehouseTask.fromJson(
         await _request(['tasks'], body: draft.toJson()) as Json,
@@ -138,7 +142,7 @@ class DemoWarehouseApi implements WarehouseApi {
     Product('p10', 'Крепёжный уголок'),
   ];
 
-  static const _inventory = <String, Map<String, int>>{
+  static const _initialInventory = <String, Map<String, int>>{
     'A-1-3': {'p1': 12, 'p3': 4},
     'A-1-4': {'p2': 14},
     'A-2-2': {'p5': 9},
@@ -153,7 +157,17 @@ class DemoWarehouseApi implements WarehouseApi {
     'B-3-4': {'p4': 12},
   };
 
-  int _taskCount = 0;
+  final _inventory = {
+    for (final entry in _initialInventory.entries) entry.key: {...entry.value},
+  };
+  final _tasks = <String, WarehouseTask>{};
+  final _operations = <WarehouseOperation>[];
+
+  Product? _findProduct(String productId) =>
+      _products.where((product) => product.id == productId).firstOrNull;
+
+  bool _isKnownAddress(String? address) =>
+      address != null && RegExp(r'^[AB]-[1-3]-[1-4]$').hasMatch(address);
 
   @override
   Future<List<Product>> products(String query) async => _products
@@ -194,22 +208,136 @@ class DemoWarehouseApi implements WarehouseApi {
   ];
 
   @override
-  Future<WarehouseTask> createTask(TaskDraft draft) async => WarehouseTask(
-    'DEMO-${(++_taskCount).toString().padLeft(3, '0')}',
-    'OPEN',
-  );
+  Future<List<WarehouseTask>> tasks() async =>
+      _tasks.values.toList().reversed.toList();
 
   @override
-  Future<List<WarehouseOperation>> operations() async => [
-    WarehouseOperation(
-      id: 'demo-1',
-      type: OperationType.putaway,
-      productName: _products.first.name,
-      quantity: 24,
-      completedAt: DateTime(2026, 12, 4, 10, 15),
-      to: 'B-1-1',
-    ),
-  ];
+  Future<WarehouseTask> createTask(TaskDraft draft) async {
+    final product = _findProduct(draft.productId);
+    if (product == null) {
+      throw const WarehouseApiException('Товар отсутствует в каталоге.');
+    }
+    if (draft.quantity <= 0) {
+      throw const WarehouseApiException(
+        'Укажите положительное целое количество.',
+        code: 'INVALID_QUANTITY',
+      );
+    }
+    if ((draft.type.requiresFrom && !_isKnownAddress(draft.from)) ||
+        (draft.type.requiresTo && !_isKnownAddress(draft.to)) ||
+        (draft.type == OperationType.move && draft.from == draft.to)) {
+      throw const WarehouseApiException(
+        'Проверьте адреса ячеек.',
+        code: 'INVALID_ADDRESS',
+      );
+    }
+    final id = 'DEMO-${(_tasks.length + 1).toString().padLeft(3, '0')}';
+    final task = WarehouseTask(
+      id: id,
+      status: 'OPEN',
+      type: draft.type,
+      productId: product.id,
+      productName: product.name,
+      plannedQuantity: draft.quantity,
+      from: draft.type.requiresFrom ? draft.from : null,
+      to: draft.type.requiresTo ? draft.to : null,
+    );
+    _tasks[id] = task;
+    return task;
+  }
+
+  String demoCode(String productId) =>
+      (_products.indexWhere((product) => product.id == productId) + 1)
+          .toString()
+          .padLeft(5, '0');
+
+  WarehouseTask completeDemoTask(String id, int quantity, {String? code}) {
+    final task = _tasks[id];
+    if (task == null) {
+      throw const WarehouseApiException(
+        'Задание не найдено.',
+        code: 'TASK_NOT_FOUND',
+      );
+    }
+    if (!task.isOpen) {
+      throw const WarehouseApiException(
+        'Задание уже выполнено. Остатки сохранены.',
+        code: 'TASK_ALREADY_COMPLETED',
+      );
+    }
+    if (quantity <= 0) {
+      throw const WarehouseApiException(
+        'Укажите положительное целое количество.',
+        code: 'INVALID_QUANTITY',
+      );
+    }
+    if (task.type == OperationType.pick) {
+      if (!_products.any((product) => demoCode(product.id) == code)) {
+        throw const WarehouseApiException(
+          'Неизвестный тестовый код товара.',
+          code: 'UNKNOWN_CODE',
+        );
+      }
+      if (code != demoCode(task.productId)) {
+        throw const WarehouseApiException(
+          'Этот код относится к другому товару.',
+          code: 'WRONG_PRODUCT',
+        );
+      }
+    }
+    if (task.from case final source?) {
+      final available = _inventory[source]?[task.productId] ?? 0;
+      if (available < quantity) {
+        throw WarehouseApiException(
+          'В ячейке $source доступно $available шт.',
+          code: 'INSUFFICIENT_STOCK',
+        );
+      }
+      _setQuantity(source, task.productId, available - quantity);
+    }
+    if (task.to case final destination?) {
+      final available = _inventory[destination]?[task.productId] ?? 0;
+      _setQuantity(destination, task.productId, available + quantity);
+    }
+    final completed = WarehouseTask(
+      id: task.id,
+      status: 'DONE',
+      type: task.type,
+      productId: task.productId,
+      productName: task.productName,
+      plannedQuantity: task.plannedQuantity,
+      actualQuantity: quantity,
+      from: task.from,
+      to: task.to,
+    );
+    _tasks[id] = completed;
+    _operations.add(
+      WarehouseOperation(
+        id: task.id,
+        type: task.type,
+        productName: task.productName,
+        quantity: quantity,
+        completedAt: DateTime.now(),
+        from: task.from,
+        to: task.to,
+      ),
+    );
+    return completed;
+  }
+
+  void _setQuantity(String address, String productId, int quantity) {
+    final items = _inventory.putIfAbsent(address, () => {});
+    if (quantity > 0) {
+      items[productId] = quantity;
+    } else {
+      items.remove(productId);
+      if (items.isEmpty) _inventory.remove(address);
+    }
+  }
+
+  @override
+  Future<List<WarehouseOperation>> operations() async =>
+      _operations.reversed.toList();
 
   @override
   void close() {}

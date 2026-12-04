@@ -8,6 +8,43 @@ import 'package:smart_warehouse_desktop/warehouse.dart';
 import 'package:smart_warehouse_desktop/warehouse_api.dart';
 
 void main() {
+  test('Список и карточка задания используют поля общего контракта', () async {
+    final client = MockClient((request) async {
+      expect(request.url.path, '/demo/hs/wms/tasks');
+      expect(request.method, 'GET');
+      return http.Response.bytes(
+        utf8.encode(
+          jsonEncode([
+            {
+              'id': 't1',
+              'type': 'MOVE',
+              'status': 'DONE',
+              'productId': 'p1',
+              'productName': 'Фильтр',
+              'plannedQty': 4,
+              'actualQty': 3,
+              'from': 'A-1-1',
+              'to': 'A-1-2',
+            },
+          ]),
+        ),
+        200,
+      );
+    });
+    final api = HttpWarehouseApi(
+      Uri.parse('https://warehouse.example/demo/hs/wms/'),
+      client: client,
+    );
+    addTearDown(api.close);
+
+    final task = (await api.tasks()).single;
+    expect(task.isDone, isTrue);
+    expect(task.type, OperationType.move);
+    expect(task.productName, 'Фильтр');
+    expect((task.plannedQuantity, task.actualQuantity), (4, 3));
+    expect((task.from, task.to), ('A-1-1', 'A-1-2'));
+  });
+
   test('Клиент читает ячейку с локального HTTP-стенда', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final api = HttpWarehouseApi(

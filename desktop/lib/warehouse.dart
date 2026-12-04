@@ -99,13 +99,42 @@ class TaskDraft {
 }
 
 class WarehouseTask {
-  const WarehouseTask(this.id, this.status);
+  const WarehouseTask({
+    required this.id,
+    required this.status,
+    required this.type,
+    required this.productId,
+    required this.productName,
+    required this.plannedQuantity,
+    this.actualQuantity,
+    this.from,
+    this.to,
+  });
 
-  factory WarehouseTask.fromJson(Json data) =>
-      WarehouseTask(data['id'] as String, data['status'] as String);
+  factory WarehouseTask.fromJson(Json data) => WarehouseTask(
+    id: data['id'] as String,
+    status: data['status'] as String,
+    type: OperationType.parse(data['type'] as String),
+    productId: data['productId'] as String,
+    productName: data['productName'] as String,
+    plannedQuantity: data['plannedQty'] as int,
+    actualQuantity: data['actualQty'] as int?,
+    from: data['from'] as String?,
+    to: data['to'] as String?,
+  );
 
   final String id;
   final String status;
+  final OperationType type;
+  final String productId;
+  final String productName;
+  final int plannedQuantity;
+  final int? actualQuantity;
+  final String? from;
+  final String? to;
+
+  bool get isOpen => status == 'OPEN';
+  bool get isDone => status == 'DONE';
 
   String get statusLabel => switch (status) {
     'OPEN' => 'Открыто',
