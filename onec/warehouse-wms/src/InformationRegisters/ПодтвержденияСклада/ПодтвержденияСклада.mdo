@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mdclass:InformationRegister xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:core="http://g5.1c.ru/v8/dt/mcore" xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="32f95fa7-f1c4-433f-b014-61285b700768">
+  <producedTypes>
+    <selectionType typeId="4afed101-53de-4abf-abf6-dbcdaa66a017" valueTypeId="203c65a8-678a-45dc-a2eb-e120025d55a7"/>
+    <listType typeId="c0d83e23-07bd-4ebf-a5c5-9aa326532603" valueTypeId="3c5057de-2575-40aa-a2a4-85b0c85f5a21"/>
+    <managerType typeId="4383ae66-b27f-4d1e-9295-d6794e8fd307" valueTypeId="15c585d5-2d33-45f4-ae5a-b01ef97b54be"/>
+    <recordSetType typeId="91781b93-dea7-4e14-8212-537df9a41162" valueTypeId="4e5f8110-dec3-46ae-902f-fce91b35742f"/>
+    <recordKeyType typeId="35aef5fa-ffc4-406d-aa2c-68b467b73c77" valueTypeId="05620d3f-4006-4499-9af4-86a4b4cc0bd5"/>
+    <recordType typeId="cac9eff1-3138-4a3a-8961-370bd9b3a666" valueTypeId="73c1141a-e332-415d-8e9c-3baa057d9dce"/>
+    <recordManagerType typeId="0ebf449b-72f0-429f-9a5f-be2c78ac4ca0" valueTypeId="890ae9aa-551f-4c78-871b-95de07a5af2f"/>
+  </producedTypes>
+  <name>ПодтвержденияСклада</name>
+  <useStandardCommands>true</useStandardCommands>
+  <editType>InDialog</editType>
+  <dataLockControlMode>Managed</dataLockControlMode>
+  <resources uuid="0343efe6-6926-4638-85d1-389eedc5574f">
+    <name>Отпечаток</name>
+    <type>
+      <types>String</types>
+      <stringQualifiers>
+        <length>64</length>
+      </stringQualifiers>
+    </type>
+    <minValue xsi:type="core:UndefinedValue"/>
+    <maxValue xsi:type="core:UndefinedValue"/>
+    <fullTextSearch>Use</fullTextSearch>
+    <dataHistory>Use</dataHistory>
+    <fillValue xsi:type="core:UndefinedValue"/>
+  </resources>
+  <resources uuid="b6793502-8007-4518-ab97-2401045338b2">
+    <name>Задание</name>
+    <type>
+      <types>DocumentRef.ЗаданияНаОтбор</types>
+    </type>
+    <minValue xsi:type="core:UndefinedValue"/>
+    <maxValue xsi:type="core:UndefinedValue"/>
+    <fullTextSearch>Use</fullTextSearch>
+    <dataHistory>Use</dataHistory>
+    <fillValue xsi:type="core:UndefinedValue"/>
+  </resources>
+  <resources uuid="b0e420bf-ebf0-4e96-a889-b3f9eb6018da">
+    <name>Ответ</name>
+    <type>
+      <types>String</types>
+      <stringQualifiers/>
+    </type>
+    <minValue xsi:type="core:UndefinedValue"/>
+    <maxValue xsi:type="core:UndefinedValue"/>
+    <fullTextSearch>Use</fullTextSearch>
+    <dataHistory>Use</dataHistory>
+    <fillValue xsi:type="core:UndefinedValue"/>
+  </resources>
+  <dimensions uuid="cae650e5-400c-40df-a49d-0a13215a5547">
+    <name>Ключ</name>
+    <type>
+      <types>String</types>
+      <stringQualifiers>
+        <length>64</length>
+      </stringQualifiers>
+    </type>
+    <minValue xsi:type="core:UndefinedValue"/>
+    <maxValue xsi:type="core:UndefinedValue"/>
+    <fullTextSearch>Use</fullTextSearch>
+    <dataHistory>Use</dataHistory>
+    <fillValue xsi:type="core:UndefinedValue"/>
+    <mainFilter>true</mainFilter>
+  </dimensions>
+</mdclass:InformationRegister>

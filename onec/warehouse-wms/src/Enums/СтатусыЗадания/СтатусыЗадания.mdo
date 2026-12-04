@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mdclass:Enum xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="cb5f7662-13b6-423b-b8e7-eb90ae578fdb">
+  <producedTypes>
+    <refType typeId="700e7974-78d1-4f3d-ae55-d9d5ee155415" valueTypeId="c71ad758-d337-4fda-8228-7d676403bb09"/>
+    <listType typeId="e342f44b-6be1-4587-a4b6-f16476212dab" valueTypeId="83522120-5f94-407f-92ed-2a9f3ed5fc83"/>
+    <managerType typeId="21b10af3-e139-43c9-aa3d-eb0cad327831" valueTypeId="30890c28-711b-4a53-ac68-9d0a7614d653"/>
+  </producedTypes>
+  <name>СтатусыЗадания</name>
+  <synonym>
+    <key>ru</key>
+    <value>Статусы задания</value>
+  </synonym>
+  <quickChoice>true</quickChoice>
+  <choiceMode>BothWays</choiceMode>
+  <enumValues uuid="2eda4689-624f-4ed2-bf97-d6f05ac11b52">
+    <name>Новое</name>
+    <synonym>
+      <key>ru</key>
+      <value>Новое</value>
+    </synonym>
+  </enumValues>
+  <enumValues uuid="a0478843-66aa-4e40-9d00-3e465349173f">
+    <name>ВРаботе</name>
+    <synonym>
+      <key>ru</key>
+      <value>В работе</value>
+    </synonym>
+  </enumValues>
+  <enumValues uuid="76f5c659-339d-4a9e-b6a3-5fe5d8a9dfe5">
+    <name>Выполнено</name>
+    <synonym>
+      <key>ru</key>
+      <value>Выполнено</value>
+    </synonym>
+  </enumValues>
+  <enumValues uuid="2051d93c-bdc0-4ef4-9cea-f439488a16ff">
+    <name>Отменено</name>
+    <synonym>
+      <key>ru</key>
+      <value>Отменено</value>
+    </synonym>
+  </enumValues>
+</mdclass:Enum>

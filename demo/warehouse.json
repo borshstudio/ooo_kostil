@@ -1,0 +1,57 @@
+{
+  "warehouse": {"code": "DEMO", "name": "Демонстрационный склад"},
+  "zones": [
+    {"code": "A", "name": "Зона A"},
+    {"code": "B", "name": "Зона B"}
+  ],
+  "cells": [
+    {"address": "A-1-1", "zone": "A", "row": 1, "column": 1},
+    {"address": "A-1-2", "zone": "A", "row": 1, "column": 2},
+    {"address": "A-1-3", "zone": "A", "row": 1, "column": 3},
+    {"address": "A-1-4", "zone": "A", "row": 1, "column": 4},
+    {"address": "A-2-1", "zone": "A", "row": 2, "column": 1},
+    {"address": "A-2-2", "zone": "A", "row": 2, "column": 2},
+    {"address": "A-2-3", "zone": "A", "row": 2, "column": 3},
+    {"address": "A-2-4", "zone": "A", "row": 2, "column": 4},
+    {"address": "A-3-1", "zone": "A", "row": 3, "column": 1},
+    {"address": "A-3-2", "zone": "A", "row": 3, "column": 2},
+    {"address": "A-3-3", "zone": "A", "row": 3, "column": 3},
+    {"address": "A-3-4", "zone": "A", "row": 3, "column": 4},
+    {"address": "B-1-1", "zone": "B", "row": 1, "column": 1},
+    {"address": "B-1-2", "zone": "B", "row": 1, "column": 2},
+    {"address": "B-1-3", "zone": "B", "row": 1, "column": 3},
+    {"address": "B-1-4", "zone": "B", "row": 1, "column": 4},
+    {"address": "B-2-1", "zone": "B", "row": 2, "column": 1},
+    {"address": "B-2-2", "zone": "B", "row": 2, "column": 2},
+    {"address": "B-2-3", "zone": "B", "row": 2, "column": 3},
+    {"address": "B-2-4", "zone": "B", "row": 2, "column": 4},
+    {"address": "B-3-1", "zone": "B", "row": 3, "column": 1},
+    {"address": "B-3-2", "zone": "B", "row": 3, "column": 2},
+    {"address": "B-3-3", "zone": "B", "row": 3, "column": 3},
+    {"address": "B-3-4", "zone": "B", "row": 3, "column": 4}
+  ],
+  "products": [
+    {"sku": "DEMO-001", "name": "Коробка упаковочная", "code": "0299000000015"},
+    {"sku": "DEMO-002", "name": "Плёнка стрейч", "code": "0299000000022"},
+    {"sku": "DEMO-003", "name": "Лента клейкая", "code": "0299000000039"},
+    {"sku": "DEMO-004", "name": "Этикетки самоклеящиеся", "code": "0299000000046"},
+    {"sku": "DEMO-005", "name": "Пакет курьерский", "code": "0299000000053"},
+    {"sku": "DEMO-006", "name": "Маркер перманентный", "code": "0299000000060"},
+    {"sku": "DEMO-007", "name": "Перчатки рабочие", "code": "0299000000077"},
+    {"sku": "DEMO-008", "name": "Стяжка пластиковая", "code": "0299000000084"},
+    {"sku": "DEMO-009", "name": "Конверт картонный", "code": "0299000000091"},
+    {"sku": "DEMO-010", "name": "Уголок защитный", "code": "0299000000107"},
+    {"sku": "DEMO-011", "name": "Пломба пластиковая", "code": "0299000000114"},
+    {"sku": "DEMO-012", "name": "Наполнитель бумажный", "code": "0299000000121"}
+  ],
+  "openingStock": [
+    {"sku": "DEMO-001", "address": "B-1-1", "quantity": 15},
+    {"sku": "DEMO-002", "address": "A-1-1", "quantity": 8},
+    {"sku": "DEMO-003", "address": "A-2-2", "quantity": 12},
+    {"sku": "DEMO-004", "address": "A-3-3", "quantity": 25},
+    {"sku": "DEMO-006", "address": "B-1-4", "quantity": 6},
+    {"sku": "DEMO-008", "address": "B-2-1", "quantity": 30},
+    {"sku": "DEMO-010", "address": "B-3-2", "quantity": 10}
+  ],
+  "scenario": {"productSku": "DEMO-001", "otherProductSku": "DEMO-002", "fromAddress": "A-1-1", "toAddress": "A-1-2", "voicePhrase": "Остатки в ячейке А-1-1"}
+}

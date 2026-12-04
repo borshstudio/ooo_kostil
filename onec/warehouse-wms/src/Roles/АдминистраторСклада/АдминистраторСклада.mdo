@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mdclass:Role xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="54da43f0-416c-475e-891c-d8fd7223caf7">
+  <name>АдминистраторСклада</name>
+</mdclass:Role>

@@ -1,0 +1,227 @@
+"""Проверяет API склада на чистой копии демонстрационной инфобазы."""
+
+import argparse
+import base64
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import uuid4
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class Api:
+    def __init__(self, base_url):
+        self.base_url = base_url.rstrip("/")
+        self.auth = {}
+        for role in ("OPERATOR", "WORKER", "ADMIN"):
+            user = os.environ.get(f"WMS_{role}_USER")
+            password = os.environ.get(f"WMS_{role}_PASSWORD")
+            if not user or not password:
+                raise ValueError(f"Задайте WMS_{role}_USER и WMS_{role}_PASSWORD")
+            token = base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
+            self.auth[role] = f"Basic {token}"
+
+    def call(self, role, path, *, body=None, raw=None, key=None, status=200, error=None):
+        headers = {"Accept": "application/json"}
+        if role:
+            headers["Authorization"] = self.auth[role]
+        if body is not None:
+            raw = json.dumps(body, ensure_ascii=False).encode()
+        if raw is not None:
+            headers["Content-Type"] = "application/json"
+        if key is not None:
+            headers["Idempotency-Key"] = key
+        request = Request(self.base_url + path, headers=headers, data=raw)
+        try:
+            response = build_opener(NoRedirect()).open(request, timeout=30)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            content = response.read()
+            check(
+                response.status in status if isinstance(status, tuple) else response.status == status,
+                f"{request.method} {path}: ожидался статус {status}, получен {response.status}: {content[:240]!r}",
+            )
+            if not role:
+                return response.status
+            check(
+                response.headers.get_content_type() == "application/json",
+                f"{path}: ожидался application/json",
+            )
+        result = json.loads(content)
+        if error:
+            check(result["code"] == error and result["message"], f"{path}: ожидалась ошибка {error}, получено {result}")
+        return result
+
+
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def task(api, operation, product, quantity, source=None, target=None):
+    return api.call(
+        "OPERATOR", "/tasks", status=201,
+        body={"type": operation, "productId": product, "plannedQty": quantity, "from": source, "to": target},
+    )
+
+
+def confirm(api, assignment, quantity, *, code=None, key=None, status=200, error=None):
+    body = {"actualQty": quantity, "from": assignment["from"], "to": assignment["to"]}
+    if code is not None:
+        body["code"] = code
+    return api.call("WORKER", f"/tasks/{assignment['id']}/confirm", body=body,
+                    key=key or str(uuid4()), status=status, error=error)
+
+
+def quantity_at(api, address, product):
+    result = api.call("OPERATOR", f"/cells/{address}")
+    check(result["address"] == address, "Ответ содержит неверный адрес ячейки")
+    return sum(row["quantity"] for row in result["items"] if row["productId"] == product)
+
+
+def snapshot(api, first, second, product):
+    return (quantity_at(api, first, product), quantity_at(api, second, product), len(api.call("OPERATOR", "/operations")))
+
+
+def concurrent_calls(first, second):
+    start = Barrier(2)
+
+    def synchronized(call):
+        start.wait(timeout=10)
+        return call()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(synchronized, call) for call in (first, second)]
+        return [future.result() for future in futures]
+
+
+def warehouse_checks(api, fixture):
+    api.call(None, "/cells", status=(401, 403))
+    api.call("WORKER", "/admin/seed", body=fixture, status=403, error="FORBIDDEN")
+    check(api.call("OPERATOR", "/cells") == [], "Для прогона нужна отдельная чистая инфобаза")
+    broken = dict(fixture, cells=fixture["cells"] + [fixture["cells"][0]])
+    api.call("ADMIN", "/admin/seed", body=broken, status=400, error="INVALID_SEED")
+    check(api.call("OPERATOR", "/cells") == [], "Некорректный набор изменил инфобазу")
+    alternate = fixture["openingStock"][0]
+    blocked_address = next(
+        cell["address"] for cell in reversed(fixture["cells"])
+        if all(stock["address"] != cell["address"] for stock in fixture["openingStock"])
+        and cell["address"] not in (fixture["scenario"]["fromAddress"], fixture["scenario"]["toAddress"])
+    )
+    fixture["cells"] = [
+        dict(cell, available=False) if cell["address"] == blocked_address else cell
+        for cell in fixture["cells"]
+    ]
+    seeded = api.call("ADMIN", "/admin/seed", body=fixture)
+    check(api.call("ADMIN", "/admin/seed", body=fixture) == seeded, "Повтор загрузки изменил результат")
+    check(seeded["cells"] == len(fixture["cells"]), "Неверное количество загруженных ячеек")
+    catalog = {row["name"]: row["id"] for row in api.call("OPERATOR", "/products")}
+    by_sku = {row["sku"]: row for row in fixture["products"]}
+    scenario = fixture["scenario"]
+    first, second = scenario["fromAddress"], scenario["toAddress"]
+    item = by_sku[scenario["productSku"]]
+    product, code = catalog[item["name"]], item["code"]
+    wrong_code = by_sku[scenario["otherProductSku"]]["code"]
+    create = {"type": "PUTAWAY", "productId": product, "plannedQty": 10, "from": None, "to": first}
+
+    api.call("WORKER", "/tasks", body=create, status=403, error="FORBIDDEN")
+    api.call("OPERATOR", "/tasks", raw=b"{", status=400, error="INVALID_JSON")
+    api.call("OPERATOR", "/tasks", body=dict(create, to=blocked_address), status=400, error="INVALID_ADDRESS")
+    api.call("OPERATOR", "/tasks", body=dict(create, type="MOVE", **{"from": first}), status=400, error="INVALID_ADDRESS")
+    api.call("WORKER", "/cells/UNKNOWN-ADDRESS", status=404, error="CELL_NOT_FOUND")
+    placement = task(api, "PUTAWAY", product, 10, target=first)
+    check(placement["status"] == "OPEN" and placement["actualQty"] is None, "При создании задания должен сохраняться только план")
+    check(any(row["id"] == placement["id"] for row in api.call("WORKER", "/tasks?status=OPEN")), "Открытое задание отсутствует в списке")
+    placement_path = f"/tasks/{placement['id']}/confirm"
+    payload = {"actualQty": 10, "from": None, "to": first}
+    api.call("OPERATOR", placement_path, body=payload, key=str(uuid4()), status=403, error="FORBIDDEN")
+    api.call("WORKER", placement_path, body=payload, status=400, error="INVALID_IDEMPOTENCY_KEY")
+    api.call("WORKER", placement_path, body=dict(payload, to=second), key=str(uuid4()),
+             status=400, error="INVALID_ADDRESS")
+    for bad_quantity in (0, -1, 1.5, True, "10", 11, 1000000000):
+        confirm(api, placement, bad_quantity, status=400, error="INVALID_QUANTITY")
+    check(snapshot(api, first, second, product) == (0, 0, 0), "Отклонённое размещение изменило остатки или журнал")
+
+    key = str(uuid4())
+    done = confirm(api, placement, 10, key=key)
+    retry = api.call("WORKER", placement_path, body={"to": first, "from": None, "actualQty": 10}, key=key)
+    check(retry == done and done["status"] == "DONE", "Повтор после потери ответа вернул другой результат")
+    confirm(api, placement, 9, key=key, status=409, error="KEY_REUSED")
+    confirm(api, placement, 10, status=409, error="TASK_ALREADY_COMPLETED")
+    check(snapshot(api, first, second, product) == (10, 0, 1), "Неверный результат размещения")
+
+    movement = task(api, "MOVE", product, 4, source=first, target=second)
+    confirm(api, movement, 4)
+    check(snapshot(api, first, second, product) == (6, 4, 2), "Перемещение должно обновить обе ячейки")
+    picking = task(api, "PICK", product, 3, source=second)
+    scan_path = f"/tasks/{picking['id']}/scan"
+    api.call("WORKER", scan_path, body={"code": "unknown"}, status=404, error="UNKNOWN_CODE")
+    api.call("WORKER", scan_path, body={"code": wrong_code}, status=409, error="WRONG_PRODUCT")
+    confirm(api, picking, 3, code=wrong_code, status=409, error="WRONG_PRODUCT")
+    check(snapshot(api, first, second, product) == (6, 4, 2), "Ошибочное сканирование изменило остатки")
+    check(api.call("WORKER", scan_path, body={"code": code})["productId"] == product, "Корректная этикетка отклонена")
+    confirm(api, picking, 3, code=code)
+    shortfall = task(api, "PICK", product, 2, source=second)
+    error = confirm(api, shortfall, 2, code=code, status=409, error="INSUFFICIENT_STOCK")
+    check(error["requestedQuantity"] == 2 and error["availableQuantity"] == 1, "Неверные данные о нехватке товара")
+    check(snapshot(api, first, second, product) == (6, 1, 3), "Ожидались остатки 6/1 и три операции")
+    check(
+        any(row["address"] == first and row["quantity"] == 6 for row in api.call("WORKER", f"/stock?productId={product}")),
+        "В остатках нет альтернативной ячейки",
+    )
+    print("Проверены роли, ошибочный ввод, закрытая ячейка, загрузка, три операции, нехватка и повторы")
+
+    alternate_product = catalog[by_sku[alternate["sku"]]["name"]]
+    alternate_code = by_sku[alternate["sku"]]["code"]
+    alternate_address = alternate["address"]
+    available = quantity_at(api, alternate_address, alternate_product)
+    check(available >= 1, "В ячейке для проверки конкуренции нужен остаток")
+    amount = available // 2 + 1
+    order1 = task(api, "PICK", alternate_product, amount, source=alternate_address)
+    order2 = task(api, "PICK", alternate_product, amount, source=alternate_address)
+    result = concurrent_calls(
+        lambda: confirm(api, order1, amount, code=alternate_code, status=(200, 409)),
+        lambda: confirm(api, order2, amount, code=alternate_code, status=(200, 409)),
+    )
+    check(
+        sum(row.get("status") == "DONE" for row in result) == 1
+        and sum(row.get("code") == "INSUFFICIENT_STOCK" for row in result) == 1,
+        f"Параллельные операции вернули неверные результаты: {result}",
+    )
+    check(quantity_at(api, alternate_address, alternate_product) == available - amount, "Параллельный отбор нарушил остаток")
+    check(len(api.call("OPERATOR", "/operations")) == 4, "Параллельный отбор изменил журнал неверно")
+    double_click = task(api, "PUTAWAY", alternate_product, 1, target=alternate_address)
+    same_key = str(uuid4())
+    a, b = concurrent_calls(lambda: confirm(api, double_click, 1, key=same_key),
+                            lambda: confirm(api, double_click, 1, key=same_key))
+    check(a == b and a["status"] == "DONE", "Одновременный повтор вернул разные результаты")
+    check(quantity_at(api, alternate_address, alternate_product) == available - amount + 1, "Повтор изменил остаток дважды")
+    check(len(api.call("OPERATOR", "/operations")) == 5, "Повтор добавил дубликат в журнал")
+    print("Проверены параллельный отбор и одновременный повтор")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("base_url", help="Базовый URL склада с окончанием /hs/wms")
+    args = parser.parse_args()
+    parsed = urlsplit(args.base_url)
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1")):
+        parser.error("Используйте HTTPS или HTTP на loopback для локального прогона")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment or not parsed.hostname:
+        parser.error("Укажите адрес без учётных данных, строки запроса и фрагмента")
+    fixture = json.loads(Path(__file__).with_name("warehouse.json").read_text(encoding="utf-8-sig"))
+    warehouse_checks(Api(args.base_url), fixture)
+
+
+if __name__ == "__main__":
+    main()
