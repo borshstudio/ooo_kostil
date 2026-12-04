@@ -16,6 +16,14 @@
   <createOnInput>Use</createOnInput>
   <dataLockControlMode>Managed</dataLockControlMode>
   <fullTextSearch>Use</fullTextSearch>
+  <objectPresentation>
+    <key>ru</key>
+    <value>Складское задание</value>
+  </objectPresentation>
+  <listPresentation>
+    <key>ru</key>
+    <value>Складские задания</value>
+  </listPresentation>
   <numberType>String</numberType>
   <numberLength>9</numberLength>
   <numberAllowedLength>Variable</numberAllowedLength>
@@ -94,9 +102,7 @@
     <name>ЗавершеноUTC</name>
     <type>
       <types>Date</types>
-      <dateQualifiers>
-        <dateFractions>DateTime</dateFractions>
-      </dateQualifiers>
+      <dateQualifiers/>
     </type>
   </attributes>
   <attributes uuid="64da86e8-e992-4760-8243-5fd695ad1184">
@@ -104,6 +110,23 @@
     <type>
       <types>Boolean</types>
     </type>
+  </attributes>
+  <attributes uuid="4438e1e0-a0dd-4230-8665-bbf704f6d4bc">
+    <name>Комментарий</name>
+    <synonym>
+      <key>ru</key>
+      <value>Комментарий</value>
+    </synonym>
+    <type>
+      <types>String</types>
+      <stringQualifiers/>
+    </type>
+    <multiLine>true</multiLine>
+    <minValue xsi:type="core:UndefinedValue"/>
+    <maxValue xsi:type="core:UndefinedValue"/>
+    <fillValue xsi:type="core:UndefinedValue"/>
+    <fullTextSearch>Use</fullTextSearch>
+    <dataHistory>Use</dataHistory>
   </attributes>
   <tabularSections uuid="1e49750e-0f55-4a27-acc2-f6d11dc5d7d3">
     <producedTypes>

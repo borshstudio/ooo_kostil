@@ -10,13 +10,15 @@
 # Local and generated Flutter files
 .dart_tool/
 .flutter-plugins-dependencies
-build/
 coverage/
 android/local.properties
 .idea/
 *.iml
 .gradle/
 .flutter-plugins
+
+# Local release bundles and generated build directories at any depth
+**/build/
 
 # Platform build products and signing material
 *.apk

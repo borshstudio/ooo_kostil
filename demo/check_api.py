@@ -49,7 +49,7 @@ class Api:
             content = response.read()
             check(
                 response.status in status if isinstance(status, tuple) else response.status == status,
-                f"{request.method} {path}: ожидался статус {status}, получен {response.status}: {content[:240]!r}",
+                f"{request.get_method()} {path}: ожидался статус {status}, получен {response.status}: {content[:240]!r}",
             )
             if not role:
                 return response.status
@@ -213,13 +213,15 @@ def warehouse_checks(api, fixture):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base_url", help="Базовый URL склада с окончанием /hs/wms")
+    parser.add_argument("--fixture", type=Path, default=Path(__file__).with_name("warehouse.json"),
+                        help="Набор начальных остатков, по умолчанию warehouse.json из demo")
     args = parser.parse_args()
     parsed = urlsplit(args.base_url)
     if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1")):
         parser.error("Используйте HTTPS или HTTP на loopback для локального прогона")
     if parsed.username or parsed.password or parsed.query or parsed.fragment or not parsed.hostname:
         parser.error("Укажите адрес без учётных данных, строки запроса и фрагмента")
-    fixture = json.loads(Path(__file__).with_name("warehouse.json").read_text(encoding="utf-8-sig"))
+    fixture = json.loads(args.fixture.read_text(encoding="utf-8-sig"))
     warehouse_checks(Api(args.base_url), fixture)
 
 
