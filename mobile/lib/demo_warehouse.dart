@@ -1,0 +1,187 @@
+import 'warehouse.dart';
+
+class DemoWarehouse implements Warehouse {
+  static const _control = (id: 'p1', name: 'Подшипник 6204');
+  static const _other = (id: 'p2', name: 'Ремень A-42');
+  static const _products = {'00123': _control, '00456': _other};
+  static const _plan = [
+    WarehouseTask(
+      id: '1',
+      type: TaskType.putaway,
+      productId: 'p1',
+      productName: 'Подшипник 6204',
+      plannedQty: 10,
+      to: 'A-1-1',
+    ),
+    WarehouseTask(
+      id: '2',
+      type: TaskType.move,
+      productId: 'p1',
+      productName: 'Подшипник 6204',
+      plannedQty: 4,
+      from: 'A-1-1',
+      to: 'A-1-2',
+    ),
+    WarehouseTask(
+      id: '3',
+      type: TaskType.pick,
+      productId: 'p1',
+      productName: 'Подшипник 6204',
+      plannedQty: 3,
+      from: 'A-1-2',
+    ),
+    WarehouseTask(
+      id: '4',
+      type: TaskType.pick,
+      productId: 'p1',
+      productName: 'Подшипник 6204',
+      plannedQty: 2,
+      from: 'A-1-2',
+    ),
+  ];
+
+  final _stock =
+      <String, Map<String, int>>{
+          for (final zone in ['A', 'B'])
+            for (var row = 1; row <= 3; row++)
+              for (var col = 1; col <= 4; col++) '$zone-$row-$col': {},
+        }
+        ..['A-2-1']!['p1'] = 8
+        ..['B-1-1']!['p2'] = 12;
+
+  final _completed = <String, WarehouseTask>{};
+  final _replays = <(String, String), (Map<String, Object?>, WarehouseTask)>{};
+
+  @override
+  Future<List<WarehouseTask>> openTasks() async => [
+    if (_completed.length < _plan.length) _plan[_completed.length],
+  ];
+
+  WarehouseTask _findTask(String id) {
+    final tasks = _plan.where((task) => task.id == id);
+    if (tasks.isEmpty) {
+      throw const WarehouseError('TASK_NOT_FOUND', 'Задание не найдено.');
+    }
+    return tasks.single;
+  }
+
+  Product _scan(WarehouseTask task, String code) {
+    final product = _products[code];
+    if (product == null) {
+      throw const WarehouseError(
+        'UNKNOWN_CODE',
+        'Этикетка не найдена в справочнике товаров.',
+      );
+    }
+    if (product.id != task.productId) {
+      throw WarehouseError(
+        'WRONG_PRODUCT',
+        'На этикетке другой товар: ${product.name}.',
+      );
+    }
+    return product;
+  }
+
+  @override
+  Future<Product> scan(String taskId, String code) async =>
+      _scan(_findTask(taskId), code);
+
+  @override
+  Future<WarehouseTask> confirm(String taskId, Confirmation request) async {
+    final task = _findTask(taskId);
+    final replayKey = (taskId, request.key);
+    final body = request.toJson();
+    if (_replays[replayKey] case final replay?) {
+      if (body.entries.every((e) => replay.$1[e.key] == e.value) &&
+          body.length == replay.$1.length) {
+        return replay.$2;
+      }
+      throw const WarehouseError(
+        'KEY_REUSED',
+        'Ключ уже использован для другого запроса.',
+      );
+    }
+    if (_completed.containsKey(taskId)) {
+      throw const WarehouseError(
+        'TASK_ALREADY_COMPLETED',
+        'Задание уже выполнено.',
+      );
+    }
+    if (task.from != request.from || task.to != request.to) {
+      throw const WarehouseError(
+        'INVALID_ADDRESS',
+        'Проверьте адреса задания.',
+      );
+    }
+    if (request.quantity <= 0) {
+      throw const WarehouseError(
+        'INVALID_QUANTITY',
+        'Укажите положительное целое количество.',
+      );
+    }
+    if (task.type == TaskType.pick) _scan(task, request.code ?? '');
+
+    final productId = task.productId;
+    if (request.from case final from?) {
+      final available = _stock[from]![productId] ?? 0;
+      if (available < request.quantity) {
+        throw WarehouseError(
+          'INSUFFICIENT_STOCK',
+          'Недостаточно товара в $from. Доступно: $available шт.',
+        );
+      }
+      _stock[from]![productId] = available - request.quantity;
+    }
+    if (request.to case final to?) {
+      final items = _stock[to]!;
+      items[productId] = (items[productId] ?? 0) + request.quantity;
+    }
+    final completed = WarehouseTask(
+      id: task.id,
+      type: task.type,
+      productId: productId,
+      productName: task.productName,
+      plannedQty: task.plannedQty,
+      actualQty: request.quantity,
+      from: task.from,
+      to: task.to,
+      done: true,
+    );
+    _completed[taskId] = completed;
+    _replays[replayKey] = (body, completed);
+    return completed;
+  }
+
+  @override
+  Future<WarehouseCell> cell(String address) async {
+    final items = _stock[address];
+    if (items == null) {
+      throw const WarehouseError(
+        'CELL_NOT_FOUND',
+        'Такой ячейки нет на складе.',
+      );
+    }
+    return (
+      address: address,
+      items: [
+        for (final product in _products.values)
+          if ((items[product.id] ?? 0) > 0)
+            (
+              productId: product.id,
+              name: product.name,
+              quantity: items[product.id]!,
+            ),
+      ],
+    );
+  }
+
+  @override
+  Future<List<StockLocation>> stock(String productId) async => [
+    for (final entry in _stock.entries)
+      if ((entry.value[productId] ?? 0) > 0)
+        (address: entry.key, quantity: entry.value[productId]!),
+  ];
+
+  @override
+  void close() {}
+}

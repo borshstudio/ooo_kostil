@@ -1,0 +1,91 @@
+enum TaskType {
+  putaway('Размещение'),
+  move('Перемещение'),
+  pick('Отбор');
+
+  const TaskType(this.label);
+  final String label;
+}
+
+class WarehouseTask {
+  const WarehouseTask({
+    required this.id,
+    required this.type,
+    required this.productId,
+    required this.productName,
+    required this.plannedQty,
+    this.actualQty,
+    this.from,
+    this.to,
+    this.done = false,
+  });
+
+  factory WarehouseTask.fromJson(Map<String, dynamic> json) => WarehouseTask(
+    id: json['id'] as String,
+    type: TaskType.values.byName((json['type'] as String).toLowerCase()),
+    productId: json['productId'] as String,
+    productName: json['productName'] as String,
+    plannedQty: json['plannedQty'] as int,
+    actualQty: json['actualQty'] as int?,
+    from: json['from'] as String?,
+    to: json['to'] as String?,
+    done: json['status'] == 'DONE',
+  );
+
+  final String id;
+  final TaskType type;
+  final String productId;
+  final String productName;
+  final int plannedQty;
+  final int? actualQty;
+  final String? from;
+  final String? to;
+  final bool done;
+
+  String get route => [from, to].whereType<String>().join(' → ');
+}
+
+typedef Product = ({String id, String name});
+typedef StockItem = ({String productId, String name, int quantity});
+typedef StockLocation = ({String address, int quantity});
+typedef WarehouseCell = ({String address, List<StockItem> items});
+
+class Confirmation {
+  const Confirmation({
+    required this.key,
+    required this.quantity,
+    required this.from,
+    required this.to,
+    this.code,
+  });
+
+  final String key;
+  final int quantity;
+  final String? from;
+  final String? to;
+  final String? code;
+
+  Map<String, Object?> toJson() => {
+    'actualQty': quantity,
+    'from': from,
+    'to': to,
+    if (code != null) 'code': code,
+  };
+}
+
+class WarehouseError implements Exception {
+  const WarehouseError(this.code, this.message, {this.uncertain = false});
+
+  final String code;
+  final String message;
+  final bool uncertain;
+}
+
+abstract interface class Warehouse {
+  Future<List<WarehouseTask>> openTasks();
+  Future<Product> scan(String taskId, String code);
+  Future<WarehouseTask> confirm(String taskId, Confirmation request);
+  Future<WarehouseCell> cell(String address);
+  Future<List<StockLocation>> stock(String productId);
+  void close();
+}
