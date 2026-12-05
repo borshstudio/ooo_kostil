@@ -31,6 +31,10 @@ class TaskDetails extends StatelessWidget {
         Text('Исполнитель · ${employee.label}'),
         Text('ID исполнителя · ${employee.id}'),
       ],
+      if (task.startedAt case final started?)
+        Text(
+          'Взято в работу · ${_completionLabel(context, started.toLocal())}',
+        ),
       if (task.isDone && completedAt != null)
         Text(
           'Выполнено · ${_completionLabel(context, completedAt!.toLocal())}',
@@ -108,7 +112,8 @@ String _durationLabel(DateTime? startedAt, DateTime? completedAt) {
   return [
     if (duration.inHours > 0) '${duration.inHours} ч',
     if (duration.inMinutes % 60 > 0) '${duration.inMinutes % 60} мин',
-    if (duration.inHours == 0) '${duration.inSeconds % 60} с',
+    if (duration.inSeconds % 60 > 0 || duration.inMinutes == 0)
+      '${duration.inSeconds % 60} с',
   ].join(' ');
 }
 

@@ -260,11 +260,9 @@ try {
     await waitFrame(3);
     await waitText('#dashboard-stats', '40');
     await click('#dashboard-stats [data-section="today"]');
-    await waitFrame(12);
+    await waitFrame(3);
     assert.equal(await inspect(q('#analytics-period') + '.value'), 'today');
     await waitText('#analytics-zone-rows', 'из 20');
-    await click('#frame12 [data-nav="3"]');
-    await waitFrame(3);
     await pointerClick('#dashboard-period-choice');
     await waitText(optionAt('dashboard-period', 1), 'За 7 дней');
     await windowBlur('#dashboard-period-choice');
@@ -279,9 +277,14 @@ try {
     journalGate = slowJournal.promise;
     await click(action(3, 'refresh-live'));
     await until('Dashboard must request the journal', () => journalReads > beforeJournal);
+    assert.equal(await inspect(q(action(3, 'refresh-live')) + '.disabled'), true);
+    assert.equal(await read(action(3, 'refresh-live')), 'Обновляем…');
     assert.equal(await inspect('Boolean(document.querySelector("#frame6, #frame9, #frame10"))'), false);
     await click('#frame3 [data-nav="11"]');
     await waitFrame(11);
+    await waitText('#catalog-categories', 'Все товары');
+    assert.equal(await inspect(q('#catalog-products') + '.hidden'), true);
+    await click('#catalog-categories [data-category=""]');
     await waitText('#catalog-list', box.name);
     await set('#catalog-query', box.name, 'input');
     assert.equal(await inspect('document.querySelectorAll("#catalog-list [data-product]").length'), 1);
@@ -295,6 +298,8 @@ try {
       (await read('#mapStats')).includes('Занято1'), 3000);
     slowJournal.resolve();
     journalGate = undefined;
+    await until('Refresh unlocks once the journal returns', () =>
+      inspect('!' + q(action(3, 'refresh-live')) + '.disabled'));
     quantities.clear();
     await click('#frame7 [data-nav="3"]');
     await focus('#frame3 [data-nav="7"]');

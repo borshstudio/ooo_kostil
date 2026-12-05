@@ -18,17 +18,19 @@ typedef Json = Map<String, dynamic>;
 const maxPlannedQuantity = 999999999;
 
 class Product {
-  const Product(this.id, this.name, {this.barcode});
+  const Product(this.id, this.name, {this.barcode, this.category});
 
   factory Product.fromJson(Json data) => Product(
     data['id'] as String,
     data['name'] as String,
     barcode: data['barcode'] as String?,
+    category: data['category'] as String?,
   );
 
   final String id;
   final String name;
   final String? barcode;
+  final String? category;
 }
 
 class WarehouseCell {

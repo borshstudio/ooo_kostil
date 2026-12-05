@@ -30,7 +30,7 @@ void main() {
                 return http.Response('{"code":"UNKNOWN_CODE"}', 404);
               }
               return http.Response(
-                '[{"id":"p1","name":"Товар","barcode":"00015"}]',
+                '[{"id":"p1","name":"Товар","barcode":"00015","category":"Напитки"}]',
                 200,
                 headers: {'content-type': 'application/json; charset=utf-8'},
               );
@@ -76,7 +76,9 @@ void main() {
       );
       addTearDown(api.close);
 
-      expect((await api.productByBarcode(' 00015 '))?.barcode, '00015');
+      final product = await api.productByBarcode(' 00015 ');
+      expect(product?.barcode, '00015');
+      expect(product?.category, 'Напитки');
       expect(await api.productByBarcode('15'), isNull);
       final tasks = await api.tasks();
       expect(tasks.first.employee?.label, 'Иванов Алексей');

@@ -119,6 +119,15 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
       final styles = await rootBundle.loadString(
         'packages/ui_kit/warehouse.css',
       );
+      final categoryArt = await rootBundle.load(
+        'assets/categories/category-sheet.jpg',
+      );
+      final categoryImage = base64Encode(
+        categoryArt.buffer.asUint8List(
+          categoryArt.offsetInBytes,
+          categoryArt.lengthInBytes,
+        ),
+      );
       final font = await rootBundle.load('assets/fonts/Inter.ttf');
       final inter = base64Encode(
         font.buffer.asUint8List(font.offsetInBytes, font.lengthInBytes),
@@ -133,6 +142,10 @@ window.chrome.webview.addEventListener('message', event => window.receiveWarehou
 ''';
       final html = template
           .replaceFirst('/* WAREHOUSE_STYLES */', styles)
+          .replaceFirst(
+            '/* CATEGORY_ART */',
+            ':root { --category-art: url(data:image/jpeg;base64,$categoryImage); }',
+          )
           .replaceFirst('/* LOCAL_FONT */', '''
 @font-face {
   font-family: Inter;
@@ -300,7 +313,11 @@ $adapter
       case 'products':
         return [
           for (final product in await api.products(data['query'] as String))
-            {'id': product.id, 'name': product.name},
+            {
+              'id': product.id,
+              'name': product.name,
+              'category': product.category,
+            },
         ];
       case 'productByBarcode':
         final product = await api.productByBarcode(data['code'] as String);
@@ -310,6 +327,7 @@ $adapter
                 'id': product.id,
                 'name': product.name,
                 'barcode': product.barcode,
+                'category': product.category,
               };
       case 'stock':
         return [

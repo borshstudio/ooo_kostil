@@ -50,26 +50,7 @@ function renderDashboard() {
     statLink('Отборы из резерва · 7 дней',reservePicks,'reserve'),
   ].join('');
 
-  const zones = new Map();
-  for (const cell of cells ?? []) {
-    const zone = zones.get(cell.zone) || {total:0, occupied:0};
-    zone.total++;
-    if (cell.occupied) zone.occupied++;
-    zones.set(cell.zone, zone);
-  }
-  dash('zones').innerHTML = zones.size
-    ? [...zones.entries()].map(([key, {total, occupied}]) =>
-        dashBar(useMock ? key : 'Сектор ' + key, occupied, total, `${occupied} из ${total} · ${pct(occupied,total)}%`)
-      ).join('')
-    : dashEmpty(cells ? 'Ячеек пока нет.' : 'Ожидание схемы склада…');
-
-  dash('queue').innerHTML = open
-    ? useMock
-      ? [['Активные',open.length],['Выполненные',tasks.filter(t=>t.status==='done').length],
-         ['Отменённые',tasks.filter(t=>t.status==='cancel').length]].map(([label,count]) =>
-         dashBar(label,count,tasks.length)).join('')
-      : operationNames.map(label => dashBar(label,open.filter(t=>t.type===label).length,open.length)).join('')
-    : dashEmpty('Ожидание заданий…');
+  renderAnalytics();
   dash('activity').innerHTML = inPeriod
     ? `<p class="dashsmall">Проведено операций: <b>${inPeriod.length}</b> · количество по операциям: <b>${inPeriod.reduce((sum,o)=>sum+o.quantity,0)} шт.</b></p>`
     : '';

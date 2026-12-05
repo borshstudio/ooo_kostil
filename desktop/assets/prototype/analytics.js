@@ -20,7 +20,8 @@ function showAnalytics(section) {
   analytics('period').value = section === 'today' ? 'today' : '7';
   analytics('zone').value = '';
   analytics('query').value = '';
-  go(12);
+  if (S.active !== 3) go(3);
+  else renderAnalytics();
   document.getElementById('analytics-' + (section === 'today' ? 'activity' : section))
     ?.scrollIntoView({block:'nearest'});
 }
@@ -135,16 +136,6 @@ function renderAnalytics() {
   const reserve = reserveAddresses(cells);
   const picks = history?.filter(op => op.type === 'Отбор' && op.quantity > 0);
   const reserveCount = reserve && picks ? picks.filter(op => reserve.has(op.from)).length : null;
-  const stale = [...dashboard.errors.values()].join(' ');
-  analytics('status').textContent = useMock ? 'Тестовые данные'
-    : stale ? 'Показаны последние доступные данные. ' + stale
-    : 'Схема, задания и журнал 1С';
-  analytics('stats').innerHTML = [
-    ['Подтверждённые операции',history?.length],
-    ['Открытые задания',open?.length],
-    ['Свободные ячейки',relevantCells?.filter(cell => !cell.occupied).length],
-    ['Отборы из резерва',reserveCount],
-  ].map(([label, amount]) => `<div class="stat"><small>${label}</small><b>${amount == null ? '—' : formatCount(amount)}</b></div>`).join('');
   analytics('chart').innerHTML = history?.length ? activityChart(history,period,start,now)
     : dashEmpty(history ? 'За период операций нет.' : 'Ожидание журнала 1С…');
   analytics('zone-rows').innerHTML = zoneNames.length ? zoneNames.filter(name => !zone || name === zone).map(name => {

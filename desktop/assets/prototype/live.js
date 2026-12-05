@@ -80,6 +80,15 @@ search.className = 'map-search';
 search.innerHTML = `<label class="fl" for="live-product">Товар на карте</label>
   <div class="map-search-actions">
     <select id="live-product"></select>
+    <div class="map-filter">
+      <button class="btn ghost" type="button" id="map-filter-toggle" aria-expanded="false" aria-controls="map-filter-panel">
+        <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16M7 12h10m-7 7h4"/></svg>
+        <span>Фильтры</span>
+      </button>
+      <div class="map-filter-panel" id="map-filter-panel" hidden>
+        <strong>Категория</strong><div id="map-category-options"></div>
+      </div>
+    </div>
     <button class="btn ghost" type="button" data-act="clear-product" hidden>Сбросить</button>
   </div>`;
 byId('mapStats').after(search);
@@ -96,6 +105,7 @@ document.querySelector('.warehouse-plan').after(stockPanel);
 let connected = false;
 let session = 0;
 const pendingRefreshes = new Map();
+let manualRefresh = null;
 let submitting = false;
 let openFormRequest = 0;
 let lastUpdate = null;
@@ -118,6 +128,10 @@ let catalogPending = null;
 let submissionNotice = '';
 let selectedProduct = '';
 const mapProduct = byId('live-product');
+const mapFilter = search.querySelector('.map-filter');
+const mapFilterToggle = byId('map-filter-toggle');
+const mapFilterPanel = byId('map-filter-panel');
+let mapCategory = null;
 let mapVisibleProducts = [];
 const mapChoice = mountChoice(mapProduct, {
   searchable:true, placeholder:'Название товара или артикул', pageSize:8,
@@ -178,6 +192,8 @@ function disconnect() {
   connected = false;
   session++;
   pendingRefreshes.clear();
+  manualRefresh = null;
+  syncRefreshButtons();
   pendingStock.clear();
   mapVisibleProducts = [];
   catalogAmountCache.clear();
@@ -202,10 +218,14 @@ function disconnect() {
   closeOrder();
   catalog = catalogPending = null;
   catalogRows = [];
+  catalogCategory = null;
   catalogBarcodeMatch = null;
   catalogMessage = '';
   byId('catalog-query').value = '';
   renderProductCatalog();
+  mapCategory = null;
+  setMapFilterOpen(false);
+  renderMapCategoryOptions();
   mapProduct.replaceChildren(new Option('', ''));
   mapChoice.refresh();
   mapProduct.dispatchEvent(new Event('change'));
@@ -235,7 +255,6 @@ function applyCells(cells) {
   renderMap();
   if (S.active === 8 && !submitting) syncDestinationChoices();
   if (S.active === 3) renderDashboard();
-  if (S.active === 12) renderAnalytics();
 }
 
 function groupCells(cells, field) {
@@ -250,23 +269,15 @@ function groupCells(cells, field) {
 
 const heatWindowDays = 7;
 
-function mapHeat(zones) {
+function countMapPicks() {
   const operations = dashboard.operations;
   const byCell = new Map();
-  let total = 0;
   let max = 0;
-  if (!mapView.heat) return {byCell, max};
-  const legend = byId('mapHeatLegend');
-  if (operations === null) {
-    legend.textContent = dashboard.errors.has('operations')
-      ? 'Журнал отборов недоступен.'
-      : 'Загружаем журнал отборов…';
-    return {byCell, max};
-  }
   const product = selectedProduct ? catalog?.find(item => item.id === selectedProduct) : null;
+  if (operations === null) return {byCell, max, product};
   const uniqueName = product && catalog.filter(item => item.name === product.name).length === 1;
   const cutoff = Date.now() - heatWindowDays * 86400_000;
-  const known = new Set([...zones.values()].flat().map(cell => cell.address));
+  const known = new Set(allCells.map(cell => cell.address));
   for (const op of operations) {
     if (op.type !== 'Отбор' || !known.has(op.from) || op.quantity <= 0 ||
         !(Date.parse(op.completedAt) >= cutoff) ||
@@ -275,16 +286,17 @@ function mapHeat(zones) {
     const count = (byCell.get(op.from) ?? 0) + 1;
     byCell.set(op.from, count);
     max = Math.max(max, count);
-    total++;
   }
-  legend.textContent = `За ${heatWindowDays} дней · ${product ? product.name + ' · ' : ''}${formatCount(total)} отборов · ${max ? 'цвет от 0 до ' + max + ' на ячейку' : 'нет активности'}${dashboard.errors.has('operations') ? ' · данные устарели' : ''}`;
-  if (max) {
-    const scale = document.createElement('span');
-    scale.className = 'heat-gradient';
-    scale.setAttribute('aria-hidden', 'true');
-    legend.append(scale);
+  return {byCell, max, product};
+}
+
+function updateHeatLegend({max, product}) {
+  const stale = dashboard.errors.has('operations');
+  if (dashboard.operations === null) {
+    setHeatScale(null, stale ? 'Журнал отборов недоступен' : 'Загружаем журнал отборов');
+    return;
   }
-  return {byCell, max};
+  setHeatScale(max, `Отборы за ${heatWindowDays} дней · ${product ? product.name + ' · ' : ''}от 0 до ${formatCount(max)} на ячейку${stale ? ' · данные устарели' : ''}`);
 }
 
 mapHeatToggled = function (enabled) {
@@ -294,7 +306,8 @@ mapHeatToggled = function (enabled) {
 
 renderMap = function () {
   const zones = groupCells(allCells, 'zone');
-  const heat = mapHeat(zones);
+  const heat = mapView.heat || chosenAddress ? countMapPicks() : null;
+  if (mapView.heat) updateHeatLegend(heat);
   const warehouse = WHD[0];
   const label = mapError
     ? `${mapError}${lastUpdate ? ' Последнее обновление: ' + updated(lastUpdate) : ''}`
@@ -302,6 +315,7 @@ renderMap = function () {
   byId('mapTitle').textContent = warehouse.name;
   byId('mapSub').textContent = label;
   renderControls(byId('mapTabs'), '<button class="btn ghost" type="button" data-act="refresh-live">Обновить</button>');
+  syncRefreshButtons();
   byId('mapStats').innerHTML = [
     ['Всего ячеек', warehouse.total], ['Занято', warehouse.occupied],
     ['Свободно', warehouse.total - warehouse.occupied], ['Заполненность', warehouse.fill + '%']
@@ -317,7 +331,7 @@ renderMap = function () {
         const c = positions.get(column);
         if (!c) return '<span></span>';
         const quantity = stock?.get(c.address);
-        const picks = heat.byCell.get(c.address) ?? 0;
+        const picks = mapView.heat ? heat.byCell.get(c.address) ?? 0 : 0;
         const temperature = picks ? (35 + 65 * picks / heat.max).toFixed(2) : 0;
         const heatStyle = picks ? ` style="--heat-strength:${temperature}%"` : '';
         const heatDescription = mapView.heat && heat.max ? ` · отборов за 7 дней: ${picks}` : '';
@@ -330,27 +344,39 @@ renderMap = function () {
     return `<div class="sector ${zone === chosenZone ? 'sel' : ''}" data-act="sector" data-s="${si}">
       <div class="sec-title"><button type="button" class="zone-button" data-act="sector" data-s="${si}" data-focus-key="zone:${esc(zone)}" aria-pressed="${zone === chosenZone}">Сектор ${esc(zone)}</button><span>${count} из ${cells.length} занято</span></div>${tiles}</div>`;
   }).join('') || `<div class="empty" style="grid-column:1/-1">${connected && lastUpdate ? 'В схеме склада пока нет ячеек' : 'Ожидание данных склада…'}</div>`);
-  renderCell();
+  renderCell(heat);
   renderStock();
   mapView.rendered();
 };
 
-function renderCell() {
+function renderCell(heat = null) {
   const info = byId('cellInfo');
   info.hidden = !chosenAddress;
-  if (chosenAddress) {
-    const details = cellDetails
-      ? cellDetails.map(c => `<button class="cell-product" type="button" data-act="cell-product"
-          data-product="${esc(c.productId)}" data-focus-key="cell-product:${esc(c.productId)}"
-          aria-pressed="${c.productId === selectedProduct}">${esc(c.name)}</button> · ${formatCount(c.quantity)} шт.`).join('<br>') || 'Ячейка свободна'
-      : cellError ? '' : 'Загружаем содержимое…';
-    const warning = cellError && (cellUpdated
-      ? `Данные ячейки устарели. Последнее обновление: ${updated(cellUpdated)}. ${cellError}`
-      : `Содержимое ячейки неизвестно. ${cellError}`);
-    renderControls(info, `${cellPanelHeader(chosenAddress)}
-      <div class="cell-summary"><span>${details}${warning ? '<br>' + esc(warning) : ''}</span></div>
-      <button class="btn" data-act="live-cell-order" data-focus-key="cell-order">${ic('plus')} Создать задание</button>`);
-  }
+  if (!chosenAddress) return;
+  heat ??= countMapPicks();
+  const heatStale = dashboard.errors.has('operations');
+  const heatLabel = dashboard.operations === null
+    ? (heatStale ? 'Журнал отборов недоступен' : 'Загружаем индекс теплоты')
+    : `Число отборов за последние ${heatWindowDays} суток${heat.product ? ' · ' + heat.product.name : ''}${heatStale ? ' · данные устарели' : ''}`;
+  const occupied = cellDetails
+    ? cellDetails.some(item => item.quantity > 0)
+    : allCells.some(cell => cell.address === chosenAddress && cell.occupied);
+  const details = cellDetails
+    ? cellDetails.map(c => `<div class="cell-item-row"><button class="cell-product" type="button" data-act="cell-product"
+        data-product="${esc(c.productId)}" data-focus-key="cell-product:${esc(c.productId)}" title="${esc(c.name)}"
+        aria-pressed="${c.productId === selectedProduct}">${esc(c.name)}</button>
+        <span class="cell-quantity">${formatCount(c.quantity)} шт.</span></div>`).join('') || 'Ячейка свободна'
+    : cellError ? '' : 'Загружаем содержимое…';
+  const warning = cellError && (cellUpdated
+    ? `Данные ячейки устарели. Последнее обновление: ${updated(cellUpdated)}. ${cellError}`
+    : `Содержимое ячейки неизвестно. ${cellError}`);
+  renderControls(info, `${cellPanelHeader(chosenAddress, {
+    occupied,
+    heat:dashboard.operations === null ? null : heat.byCell.get(chosenAddress) ?? 0,
+    heatLabel,
+  })}
+    <div class="cell-summary">${details}${warning ? '<p class="mut">' + esc(warning) + '</p>' : ''}</div>
+    <button class="btn" data-act="live-cell-order" data-focus-key="cell-order">${ic('plus')} Создать задание</button>`);
 }
 
 async function refreshCell(address) {
@@ -386,6 +412,8 @@ function selectCell(address, reveal = false) {
     mapView.reveal(tile);
   }
   void refreshCell(address);
+  if (!dashboard.updated.has('operations') ||
+      Date.now() - dashboard.updated.get('operations') > 30_000) refreshOperations();
 }
 
 function clearCellSelection() {
@@ -480,6 +508,74 @@ function populateChoice(select, choice, items, value = select.value, emptyMessag
   choice.refresh(emptyMessage);
 }
 
+function renderMapCategoryOptions() {
+  const selector = byId('map-category-options');
+  const categories = [...new Set((catalog ?? []).map(categoryName))]
+    .sort((a,b) => a.localeCompare(b,'ru'));
+  const all = '<button type="button" data-map-category="" aria-pressed="' +
+    (mapCategory === null) + '">Все категории</button>';
+  renderControls(selector, all + categories.map(name =>
+    `<button type="button" data-map-category="${esc(name)}" data-focus-key="category:${esc(name)}"
+      aria-pressed="${mapCategory === name}">${esc(name)}</button>`).join('') +
+    (catalog === null ? '<p class="mut">Загружаем категории…</p>' : ''));
+  mapFilterToggle.classList.toggle('is-filtered', mapCategory !== null);
+  mapFilterToggle.title = mapCategory ? 'Категория: ' + mapCategory : 'Фильтры товаров';
+  mapFilterToggle.setAttribute('aria-label', mapCategory ? 'Фильтры · ' + mapCategory : 'Фильтры товаров');
+  mapFilterToggle.querySelector('span').textContent = mapCategory ?? 'Фильтры';
+}
+
+function setMapFilterOpen(open, restoreFocus = false) {
+  mapFilterPanel.hidden = !open;
+  mapFilterToggle.setAttribute('aria-expanded', String(open));
+  if (restoreFocus) mapFilterToggle.focus();
+}
+
+mapFilterToggle.addEventListener('click', () => {
+  const open = mapFilterPanel.hidden;
+  setMapFilterOpen(open);
+  if (open) {
+    renderMapCategoryOptions();
+    void loadMapProducts().then(renderMapCategoryOptions);
+  }
+});
+mapFilterPanel.addEventListener('click', event => {
+  const option = event.target.closest('[data-map-category]');
+  if (!option) return;
+  mapCategory = option.dataset.mapCategory || null;
+  populateMapProducts(catalog ?? []);
+  if (mapProduct.value !== selectedProduct) mapProduct.dispatchEvent(new Event('change'));
+  setMapFilterOpen(false, true);
+});
+document.addEventListener('pointerdown', event => {
+  if (!mapFilterPanel.hidden && !mapFilter.contains(event.target)) setMapFilterOpen(false);
+});
+mapFilter.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !mapFilterPanel.hidden) {
+    event.preventDefault();
+    event.stopPropagation();
+    setMapFilterOpen(false, true);
+  }
+});
+
+function populateMapProducts(products, message = '') {
+  if (mapCategory !== null && !products.some(item => categoryName(item) === mapCategory)) mapCategory = null;
+  const filtered = mapCategory === null ? products : products.filter(item => categoryName(item) === mapCategory);
+  populateChoice(mapProduct, mapChoice, filtered, mapProduct.value, message);
+  renderMapCategoryOptions();
+}
+
+function chooseMapProduct(productId) {
+  if (!Array.from(mapProduct.options).some(option => option.value === productId)) {
+    if (!catalog?.some(item => item.id === productId)) return;
+    mapCategory = null;
+    populateMapProducts(catalog);
+  }
+  if (mapProduct.value !== productId) {
+    mapProduct.value = productId;
+    mapProduct.dispatchEvent(new Event('change'));
+  }
+}
+
 async function loadMapProducts(force = false) {
   if (!connected) return;
   const currentSession = session;
@@ -488,7 +584,7 @@ async function loadMapProducts(force = false) {
     const products = await loadCatalog(force);
     if (session !== currentSession) return;
     if (force || mapProduct.options.length <= 1) {
-      populateChoice(mapProduct, mapChoice, products, mapProduct.value, 'В каталоге пока нет товаров');
+      populateMapProducts(products, 'В каталоге пока нет товаров');
       if (mapProduct.value !== selectedProduct) mapProduct.dispatchEvent(new Event('change'));
     }
   } catch (error) {
@@ -541,12 +637,8 @@ async function selectCellProduct(productId) {
   const address = chosenAddress;
   const previous = selectedProduct;
   await loadMapProducts();
-  if (address !== chosenAddress || previous !== selectedProduct || !connected ||
-      ![...mapProduct.options].some(option => option.value === productId)) return;
-  if (mapProduct.value !== productId) {
-    mapProduct.value = productId;
-    mapProduct.dispatchEvent(new Event('change'));
-  }
+  if (address !== chosenAddress || previous !== selectedProduct || !connected) return;
+  chooseMapProduct(productId);
   byId('stock-details').open = true;
 }
 
@@ -591,7 +683,7 @@ function formatTaskDuration(startedAt, completedAt) {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor(seconds / 60) % 60;
   return [hours ? hours + ' ч' : '', minutes ? minutes + ' мин' : '',
-    !hours ? seconds % 60 + ' с' : ''].filter(Boolean).join(' ');
+    seconds % 60 || !hours && !minutes ? seconds % 60 + ' с' : ''].filter(Boolean).join(' ');
 }
 openOrder = function (id) {
   const o = D.orders.find(order => order.id === id);
@@ -604,6 +696,7 @@ openOrder = function (id) {
     ? dateTime.format(new Date(operation.completedAt))
     : dashboard.errors.has('operations') ? 'Журнал недоступен'
     : dashboard.operations == null ? 'Загружаем время…' : 'В журнале время не найдено';
+  const started = Number.isFinite(Date.parse(o.startedAt)) ? dateTime.format(new Date(o.startedAt)) : null;
   const duration = formatTaskDuration(o.startedAt, operation?.completedAt);
   const durationText = duration ?? (o.startedAt ? 'Время выполнения недоступно' : 'Время начала не зафиксировано');
   renderControls(modal, `<div class="modal" role="dialog" aria-modal="true" aria-label="Складское задание">
@@ -616,6 +709,7 @@ openOrder = function (id) {
       <div><label class="fl">Откуда</label>${esc(o.from || '—')}</div><div><label class="fl">Куда</label>${esc(o.to || '—')}</div>
       <div><label class="fl">Исполнитель</label>${esc(orderEmployee(o))}</div>
       <div><label class="fl">ID исполнителя</label><code class="employee-id">${esc(o.employeeId || '—')}</code></div>
+      ${started ? `<div><label class="fl">Взято в работу</label>${esc(started)}</div>` : ''}
       ${o.status === 'done' ? `<div><label class="fl">Выполнено</label>${esc(completed)}</div>
         <div><label class="fl">Выполнено за</label>${esc(durationText)}</div>` : ''}
     </div><div class="task-id"><span class="fl">Полный номер</span><div><code>${esc(o.id)}</code>
@@ -1056,29 +1150,78 @@ createOrder = async function () {
   }
 };
 
-async function refreshPart(key, load, afterMutation = false) {
-  const pending = pendingRefreshes.get(key);
-  if (pending) {
-    pending.queued ||= afterMutation;
-    return;
-  }
-  const request = {queued:false};
-  pendingRefreshes.set(key, request);
+function syncRefreshButtons() {
+  const updating = manualRefresh !== null;
+  document.querySelectorAll('[data-act=refresh-live]').forEach(button => {
+    button.disabled = updating;
+    button.setAttribute('aria-busy', String(updating));
+    statusText(button, updating ? 'Обновляем…' : 'Обновить');
+  });
+}
+
+async function refreshManually() {
+  if (!connected || manualRefresh) return;
+  const token = {};
+  manualRefresh = token;
+  syncRefreshButtons();
   try {
-    await load(() => pendingRefreshes.get(key) === request && !request.queued);
+    const work = [refresh()];
+    if (S.active === 7) work.push(loadMapProducts(true));
+    await Promise.allSettled(work);
   } finally {
-    if (pendingRefreshes.get(key) === request) {
-      pendingRefreshes.delete(key);
-      if (request.queued) void refreshPart(key, load);
+    if (manualRefresh === token) {
+      manualRefresh = null;
+      syncRefreshButtons();
     }
   }
 }
 
-function refresh(afterMutation = false, forceJournal = false) {
+function refreshPart(key, load, afterMutation = false) {
+  const pending = pendingRefreshes.get(key);
+  if (pending) {
+    pending.queued ||= afterMutation;
+    return pending.completion;
+  }
+  const request = {queued:false};
+  pendingRefreshes.set(key, request);
+  request.completion = (async () => {
+    try {
+      await load(() => pendingRefreshes.get(key) === request && !request.queued);
+    } finally {
+      if (pendingRefreshes.get(key) === request) {
+        pendingRefreshes.delete(key);
+        if (request.queued) await refreshPart(key, load);
+      }
+    }
+  })();
+  return request.completion;
+}
+
+function refreshOperations() {
+  return refreshPart('operations', async isCurrent => {
+    try {
+      const operations = await callHost('operations');
+      if (!isCurrent()) return;
+      dashboard.operations = operations;
+      dashboard.updated.set('operations', Date.now());
+      dashboard.errors.delete('operations');
+    } catch (_) {
+      if (!isCurrent()) return;
+      dashboard.errors.set('operations', 'Журнал операций временно недоступен.');
+    }
+    if (S.active === 3) renderDashboard();
+    if (S.active === 7 && mapView.heat) renderMap();
+    else if (S.active === 7 && chosenAddress) renderCell();
+    if (S.active === 5 && S.selOrder) openOrder(S.selOrder);
+  });
+}
+
+async function refresh(afterMutation = false, forceJournal = false) {
   if (!connected) return;
   const page = S.active;
-  if (page === 3 || page === 7 || page === 12 || afterMutation) {
-    void refreshPart('cells', async isCurrent => {
+  const work = [];
+  if (page === 3 || page === 7 || afterMutation) {
+    work.push(refreshPart('cells', async isCurrent => {
       try {
         const cells = await callHost('cells');
         if (!isCurrent()) return;
@@ -1091,12 +1234,11 @@ function refresh(afterMutation = false, forceJournal = false) {
         dashboard.errors.set('cells', 'Схема склада временно недоступна.');
         renderMap();
         if (S.active === 3) renderDashboard();
-        if (S.active === 12) renderAnalytics();
       }
-    }, afterMutation);
+    }, afterMutation));
   }
-  if (page === 3 || page === 5 || page === 12 || afterMutation) {
-    void refreshPart('tasks', async isCurrent => {
+  if (page === 3 || page === 5 || afterMutation) {
+    work.push(refreshPart('tasks', async isCurrent => {
       try {
         const tasks = await callHost('tasks');
         if (!isCurrent()) return;
@@ -1113,47 +1255,36 @@ function refresh(afterMutation = false, forceJournal = false) {
       }
       renderOrders();
       if (S.active === 3) renderDashboard();
-      if (S.active === 12) renderAnalytics();
-    }, afterMutation);
+    }, afterMutation));
   }
   const completedCardOpen = page === 5 && D.orders.some(order =>
     order.id === S.selOrder && order.status === 'done');
-  if (page === 3 || page === 12 || (page === 7 && mapView.heat) ||
+  if (page === 3 || (page === 7 && (mapView.heat ||
+      (chosenAddress && (dashboard.updated.get('operations') ?? 0) < Date.now() - 30_000))) ||
       (completedCardOpen && (forceJournal || (dashboard.updated.get('operations') ?? 0) < Date.now() - 15_000))) {
-    void refreshPart('operations', async isCurrent => {
-      try {
-        const operations = await callHost('operations');
-        if (!isCurrent()) return;
-        dashboard.operations = operations;
-        dashboard.updated.set('operations', Date.now());
-        dashboard.errors.delete('operations');
-      } catch (_) {
-        if (!isCurrent()) return;
-        dashboard.errors.set('operations', 'Журнал операций временно недоступен.');
-      }
-      if (S.active === 3) renderDashboard();
-      if (S.active === 12) renderAnalytics();
-      if (S.active === 7 && mapView.heat) renderMap();
-      if (S.active === 5 && S.selOrder) openOrder(S.selOrder);
-    });
+    work.push(refreshOperations());
   }
   if (page === 7) {
-    void refreshPart('mapDetails', async () => {
+    work.push(refreshPart('mapDetails', async () => {
       await Promise.all([
         chosenAddress ? refreshCell(chosenAddress) : null,
         selectedProduct ? refreshStock(selectedProduct) : null,
       ]);
-    });
+    }));
   }
   if (page === 8 && !readingVoice && !submitting) {
-    void refreshPart('taskSource', () => refreshSourceChoices(undefined, true));
+    work.push(refreshPart('taskSource', () => refreshSourceChoices(undefined, true)));
   }
+  await Promise.allSettled(work);
 }
 
 const navigate = go;
 go = function (id) {
   const previous = S.active;
-  if (previous === 7 && id !== 7) dismissMapSelection();
+  if (previous === 7 && id !== 7) {
+    dismissMapSelection();
+    setMapFilterOpen(false);
+  }
   if ((previous === 11 && id !== 11) || (previous === 7 && id !== 7)) {
     clearTimeout(catalogAmountTimer);
     catalogAmountTimer = null;
@@ -1245,21 +1376,15 @@ openCatalog = async function () {
 async function showCatalogProduct(productId) {
   const currentSession = session;
   await loadMapProducts();
-  if (session === currentSession && catalog?.some(item => item.id === productId) &&
-      !Array.from(mapProduct.options).some(option => option.value === productId)) {
-    populateChoice(mapProduct, mapChoice, catalog);
-  }
-  if (session !== currentSession || S.active !== 11 ||
-      !Array.from(mapProduct.options).some(option => option.value === productId)) return;
+  if (session !== currentSession || S.active !== 11) return;
   go(7);
-  mapProduct.value = productId;
-  mapProduct.dispatchEvent(new Event('change'));
+  chooseMapProduct(productId);
 }
 
 async function analyticsProduct(name, checkStock = false, productId) {
   const currentSession = session;
   const output = analytics('product-stock');
-  const current = () => currentSession === session && S.active === 12 &&
+  const current = () => currentSession === session && S.active === 3 &&
     (!checkStock || analytics('query').value.trim() === name);
   if (!name) {
     output.textContent = 'Введите точное название товара.';
@@ -1279,8 +1404,7 @@ async function analyticsProduct(name, checkStock = false, productId) {
       await loadMapProducts();
       if (!current()) return;
       go(7);
-      mapProduct.value = product.id;
-      mapProduct.dispatchEvent(new Event('change'));
+      chooseMapProduct(product.id);
       return;
     }
     const positions = await positiveStock(product.id);
@@ -1318,6 +1442,7 @@ async function lookupCatalogBarcode() {
     if (!current()) return;
     if (product) {
       if (!catalog?.some(item => item.id === product.id)) catalog = [...(catalog ?? []), product];
+      catalogCategory = allCategory;
       catalogBarcodeMatch = product.id;
       catalogMessage = 'Товар найден по штрихкоду.';
       syncProductCatalog();
@@ -1405,12 +1530,7 @@ world.addEventListener('click', event => {
     selectCell(target.dataset.address, true);
   } else if (action === 'refresh-live') {
     consume();
-    if (S.active === 7) {
-      void loadMapProducts(true);
-      for (const id of mapVisibleProducts) catalogAmountCache.delete(id);
-      requestProductAmounts();
-    }
-    void refresh();
+    void refreshManually();
   } else if (action === 'clear-product') {
     consume();
     mapProduct.value = '';
