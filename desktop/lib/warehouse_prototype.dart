@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_windows/webview_windows.dart';
@@ -11,6 +12,35 @@ import 'warehouse.dart';
 import 'warehouse_api.dart';
 import 'warehouse_simulation_screen.dart';
 import 'windows_clipboard_history.dart';
+
+/// Sends scroll deltas and their WebView-local target to the browser bridge.
+class PrototypeScrollInput extends StatelessWidget {
+  const PrototypeScrollInput({
+    super.key,
+    required this.onScroll,
+    required this.child,
+  });
+
+  final void Function(Offset position, double deltaY) onScroll;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.translucent,
+    onPointerSignal: (event) {
+      if (event is PointerScrollEvent &&
+          event.scrollDelta.dy != 0 &&
+          !HardwareKeyboard.instance.isControlPressed) {
+        onScroll(event.localPosition, event.scrollDelta.dy);
+      }
+    },
+    onPointerPanZoomUpdate: (event) {
+      final deltaY = event.localPanDelta.dy;
+      if (deltaY != 0) onScroll(event.localPosition, -deltaY);
+    },
+    child: child,
+  );
+}
 
 class WarehousePrototype extends StatefulWidget {
   const WarehousePrototype({
@@ -51,6 +81,16 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
       await _webView.executeScript('pasteIntoField(${_scriptJson(text)})');
     } on PlatformException {
       // The WebView can close while the clipboard operation is in flight.
+    }
+  }
+
+  Future<void> _scroll(Offset position, double deltaY) async {
+    if (!_ready || ModalRoute.of(context)?.isCurrent != true) return;
+    try {
+      final args = _scriptJson([position.dx, position.dy, deltaY]);
+      await _webView.executeScript('window.scrollPrototype?.(...$args)');
+    } on PlatformException {
+      // The window can close before the event reaches WebView2.
     }
   }
 
@@ -321,7 +361,13 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
                   content: const Text('Тестовые данные, не 1С'),
                   actions: const [SizedBox.shrink()],
                 ),
-              Expanded(child: Webview(_webView)),
+              Expanded(
+                child: PrototypeScrollInput(
+                  onScroll: (position, deltaY) =>
+                      unawaited(_scroll(position, deltaY)),
+                  child: Webview(_webView),
+                ),
+              ),
             ],
           )
         : const Center(child: CircularProgressIndicator()),

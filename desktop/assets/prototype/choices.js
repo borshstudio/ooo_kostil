@@ -5,24 +5,38 @@ const normalizeChoice = text => text.toLocaleLowerCase('ru').replaceAll('ё', '�
 const normalizeAddress = text => normalizeChoice(text).replace(/^[аa]/, 'a')
   .replace(/^[бвb]/, 'b').replaceAll(' ', '');
 
-// The Windows composition host forwards wheel events at the origin. Use the
-// last pointer position to recover the scroll target for an open choice.
-let choicePointer = null;
-document.addEventListener('pointermove', event => {
-  choicePointer = {x:event.clientX, y:event.clientY};
+// webview_windows also forwards its own vertical wheel at (0,0).
+// The Flutter listener supplies the real location and the unscaled delta.
+let prototypePointer = null;
+const scrollRemainders = new WeakMap();
+document.addEventListener('pointermove', ({clientX:x, clientY:y}) => {
+  prototypePointer = {x, y};
 }, {passive:true});
-document.addEventListener('pointerleave', () => { choicePointer = null; });
+document.addEventListener('pointerleave', () => { prototypePointer = null; });
 document.addEventListener('wheel', event => {
-  if (event.clientX || event.clientY || event.ctrlKey || !event.deltaY || !choicePointer) return;
-  const {x, y} = choicePointer;
-  const popup = document.elementFromPoint(x, y)?.closest('.choice-popup');
-  if (!popup?.matches(':popover-open') || popup.scrollHeight <= popup.clientHeight) return;
-  event.preventDefault();
-  // The host inflates pixel wheel deltas. Keep a notch close to three rows.
-  const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 :
-    event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? popup.clientHeight : 0.3;
-  popup.scrollTop += event.deltaY * unit;
+  if (!event.clientX && !event.clientY && event.deltaY && !event.ctrlKey) event.preventDefault();
 }, {capture:true, passive:false});
+
+function scrollPrototype(x, y, deltaY) {
+  if (!deltaY) return;
+  if (!x && !y && prototypePointer) ({x, y} = prototypePointer);
+  let target = document.elementFromPoint(x, y);
+  const popup = target?.closest('.choice-popup:popover-open');
+  if (popup) {
+    target = popup;
+  } else {
+    while (target && (target.scrollHeight <= target.clientHeight ||
+      !['auto', 'scroll'].includes(getComputedStyle(target).overflowY))) {
+      target = target.parentElement;
+    }
+  }
+  if (!target) return;
+  const max = target.scrollHeight - target.clientHeight;
+  const position = target.scrollTop + deltaY + (scrollRemainders.get(target) ?? 0);
+  const next = Math.min(max, Math.max(0, position));
+  target.scrollTop = next;
+  scrollRemainders.set(target, next - target.scrollTop);
+}
 
 function mountChoice(select, {searchable = false, placeholder, normalize = normalizeChoice, onOpen} = {}) {
   const wrapper = document.createElement('div');

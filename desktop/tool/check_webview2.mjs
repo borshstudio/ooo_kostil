@@ -296,17 +296,20 @@ try {
     await until('Product list must contain a scrollable catalog', () =>
       inspect(q('#live-product-options') + '.children.length === ' + products.length));
     const productScroll = 'document.querySelector("#live-product-options").parentElement';
-    const wheelAtOrigin = delta => inspect('document.elementFromPoint(0, 0).dispatchEvent(' +
-      'new WheelEvent("wheel", {bubbles:true, cancelable:true, deltaY:' + delta + '}))');
-    await inspect(`{
-      const row = ${q(optionAt('live-product', 0))};
-      const {x, y} = row.getBoundingClientRect();
-      row.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, clientX:x + 8, clientY:y + 8}));
+    const scrollTarget = await inspect(`{
+      const {x, y} = ${q(optionAt('live-product', 0))}.getBoundingClientRect();
+      [x + 8, y + 8];
     }`);
-    await wheelAtOrigin(400);
-    const scrolled = await inspect(productScroll + '.scrollTop');
-    assert.ok(scrolled >= 100 && scrolled <= 150);
-    await wheelAtOrigin(-400);
+    const hostScroll = delta => inspect('scrollPrototype(' + [...scrollTarget, delta].join(',') + ')');
+    for (let i = 0; i < 10; i++) await hostScroll(0.25);
+    assert.ok(await inspect(productScroll + '.scrollTop >= 2'));
+    await hostScroll(120);
+    assert.ok(await inspect(productScroll + '.scrollTop >= 120'));
+    const beforeDuplicate = await inspect(productScroll + '.scrollTop');
+    assert.equal(await inspect(`document.elementFromPoint(0, 0).dispatchEvent(
+      new WheelEvent('wheel', {bubbles:true, cancelable:true, deltaY:400}))`), false);
+    assert.equal(await inspect(productScroll + '.scrollTop'), beforeDuplicate);
+    await hostScroll(-500);
     assert.equal(await inspect(productScroll + '.scrollTop'), 0);
     await windowBlur('#live-product-choice');
     await pointerClick(optionAt('live-product', 0));
