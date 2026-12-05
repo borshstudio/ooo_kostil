@@ -8,12 +8,14 @@ class TaskDetails extends StatelessWidget {
   const TaskDetails({
     super.key,
     required this.task,
+    this.completedAt,
     required this.demo,
     required this.onDemoCompleted,
     required this.onOpenCell,
   });
 
   final WarehouseTask task;
+  final DateTime? completedAt;
   final DemoWarehouseApi? demo;
   final ValueChanged<WarehouseTask> onDemoCompleted;
   final ValueChanged<String> onOpenCell;
@@ -25,6 +27,16 @@ class TaskDetails extends StatelessWidget {
       Text('Задание ${task.id}', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 8),
       Text('${task.type.label} · ${task.statusLabel}'),
+      if (task.employee case final employee?) ...[
+        Text('Исполнитель · ${employee.label}'),
+        Text('ID исполнителя · ${employee.id}'),
+      ],
+      if (task.isDone && completedAt != null)
+        Text(
+          'Выполнено · ${_completionLabel(context, completedAt!.toLocal())}',
+        ),
+      if (task.isDone)
+        Text('Выполнено за · ${_durationLabel(task.startedAt, completedAt)}'),
       const SizedBox(height: 12),
       Text(
         task.productName,
@@ -75,6 +87,29 @@ class TaskDetails extends StatelessWidget {
       ],
     ],
   );
+}
+
+String _completionLabel(BuildContext context, DateTime time) {
+  final locale = MaterialLocalizations.of(context);
+  final day = locale.formatCompactDate(time);
+  final clock = locale.formatTimeOfDay(
+    TimeOfDay.fromDateTime(time),
+    alwaysUse24HourFormat: true,
+  );
+  return '$day $clock';
+}
+
+String _durationLabel(DateTime? startedAt, DateTime? completedAt) {
+  if (startedAt == null) return 'Время начала не зафиксировано';
+  if (completedAt == null || completedAt.isBefore(startedAt)) {
+    return 'Время выполнения недоступно';
+  }
+  final duration = completedAt.difference(startedAt);
+  return [
+    if (duration.inHours > 0) '${duration.inHours} ч',
+    if (duration.inMinutes % 60 > 0) '${duration.inMinutes % 60} мин',
+    if (duration.inHours == 0) '${duration.inSeconds % 60} с',
+  ].join(' ');
 }
 
 class _DemoCompletionDialog extends StatefulWidget {

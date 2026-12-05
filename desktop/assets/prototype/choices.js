@@ -21,6 +21,10 @@ function scrollPrototype(x, y, deltaY) {
   if (!deltaY) return;
   if (!x && !y && prototypePointer) ({x, y} = prototypePointer);
   let target = document.elementFromPoint(x, y);
+  if (target?.closest('#mapViewport')) {
+    mapView.wheel(deltaY, x, y);
+    return;
+  }
   const popup = target?.closest('.choice-popup.is-open');
   if (popup) {
     target = popup;
@@ -38,7 +42,7 @@ function scrollPrototype(x, y, deltaY) {
   scrollRemainders.set(target, next - target.scrollTop);
 }
 
-function mountChoice(select, {searchable = false, placeholder, normalize = normalizeChoice, onOpen} = {}) {
+function mountChoice(select, {searchable = false, placeholder, normalize = normalizeChoice, onOpen, optionSuffix, pageSize, onVisible} = {}) {
   const wrapper = document.createElement('div');
   wrapper.className = 'choice';
   const trigger = document.createElement(searchable ? 'input' : 'button');
@@ -73,6 +77,14 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   status.className = 'choice-status';
   status.setAttribute('role', 'status');
   popup.append(list, status);
+  const more = pageSize ? document.createElement('button') : null;
+  if (more) {
+    more.type = 'button';
+    more.className = 'btn ghost choice-more';
+    more.textContent = 'Показать ещё';
+    more.hidden = true;
+    popup.append(more);
+  }
   const icon = document.createElement('button');
   icon.className = 'choice-icon';
   icon.type = 'button';
@@ -89,6 +101,7 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   let options = [];
   let matches = [];
   let active = -1;
+  let limit = pageSize ?? Infinity;
   let filtering = false;
   let message = '';
   const shown = () => popup.classList.contains('is-open');
@@ -118,7 +131,20 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
     }
   }
 
-  function render() {
+  function setOptionLabel(row, option) {
+    row.textContent = option.label;
+    const suffix = optionSuffix?.(option.value);
+    if (suffix == null) return;
+    row.classList.add('choice-with-amount');
+    const amount = document.createElement('span');
+    amount.className = 'choice-amount';
+    amount.textContent = suffix;
+    row.append(amount);
+  }
+
+  function render({keepPosition = false} = {}) {
+    const previousTop = popup.scrollTop;
+    const previousActive = active;
     const query = filtering ? normalize(trigger.value) : '';
     const words = query.split(' ').filter(Boolean);
     matches = query ? options.map(option => {
@@ -129,21 +155,31 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
       return {option, score};
     }).filter(result => Number.isFinite(result.score))
       .sort((a,b) => a.score - b.score).map(result => result.option) : options;
-    const rows = matches.map(({value, label}, index) => {
+    const visible = matches.slice(0, limit);
+    const rows = visible.map(({value, label}, index) => {
       const row = document.createElement('div');
       row.id = list.id + '-' + index;
       row.dataset.index = index;
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(value === select.value));
-      row.textContent = label;
+      setOptionLabel(row, {value, label});
       return row;
     });
     list.replaceChildren(...rows);
-    popup.scrollTop = 0;
+    popup.scrollTop = keepPosition ? previousTop : 0;
     status.textContent = !options.length && message ? message : 'Ничего не найдено';
     status.hidden = Boolean(matches.length);
-    highlight(-1);
+    highlight(keepPosition ? previousActive : -1);
+    if (more) more.hidden = visible.length >= matches.length;
+    onVisible?.(visible.map(option => option.value));
   }
+
+  function showMore() {
+    limit += pageSize;
+    render({keepPosition:true});
+  }
+  more?.addEventListener('pointerdown', event => event.preventDefault());
+  more?.addEventListener('click', showMore);
 
   function open() {
     if (shown()) return;
@@ -152,13 +188,18 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
     else popup.hidden = false;
     popup.classList.add('is-open');
     trigger.setAttribute('aria-expanded', 'true');
+    limit = pageSize ?? Infinity;
     onOpen?.();
     render();
   }
 
   function sync() {
-    const label = select.value ? select.selectedOptions[0]?.textContent : '';
-    if (searchable) trigger.value = label || '';
+    const name = select.value ? select.selectedOptions[0]?.textContent : '';
+    const suffix = select.value ? optionSuffix?.(select.value) : null;
+    const label = name && suffix != null ? name + ' · ' + suffix : name;
+    if (searchable) {
+      if (trigger.value !== (label || '')) trigger.value = label || '';
+    }
     else trigger.textContent = label || placeholder;
     trigger.title = label || '';
     trigger.disabled = select.disabled;
@@ -171,6 +212,7 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
       popup.classList.remove('is-open');
     }
     trigger.setAttribute('aria-expanded', 'false');
+    onVisible?.([]);
     highlight(-1);
     filtering = false;
     sync();
@@ -210,6 +252,7 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   });
   trigger.addEventListener('input', () => {
     filtering = true;
+    limit = pageSize ?? Infinity;
     if (select.value) {
       select.value = '';
       select.dispatchEvent(new Event('change', {bubbles:true}));
@@ -230,8 +273,10 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
       event.preventDefault();
       open();
       if (matches.length) {
-        const next = active < 0 && key === 'ArrowUp' ? matches.length - 1 :
-          Math.max(0, Math.min(matches.length - 1, active + (key === 'ArrowDown' ? 1 : -1)));
+        if (more && !more.hidden && key === 'ArrowDown' && active === list.children.length - 1) showMore();
+        const length = list.children.length;
+        const next = active < 0 && key === 'ArrowUp' ? length - 1 :
+          Math.max(0, Math.min(length - 1, active + (key === 'ArrowDown' ? 1 : -1)));
         highlight(next);
       }
     } else if (key === 'Enter' || (key === ' ' && !searchable)) {
@@ -259,5 +304,8 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   }, true);
   select.addEventListener('change', () => { if (!filtering) sync(); });
   refresh();
-  return {trigger, refresh, sync};
+  return {trigger, refresh, sync, refreshLabels() {
+    if (shown()) Array.from(list.children).forEach((row, i) => setOptionLabel(row, matches[i]));
+    if (!filtering) sync();
+  }};
 }

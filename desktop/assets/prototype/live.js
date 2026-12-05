@@ -90,20 +90,13 @@ stockPanel.setAttribute('aria-labelledby', 'stock-title');
 stockPanel.innerHTML = `<details id="stock-details" open>
   <summary id="stock-title">Остатки товара</summary>
   <p id="stock-status" role="status"></p><ul id="stock-list"></ul></details>`;
-const mapAreaFrame = mapArea().parentElement;
-const mapAndStock = document.createElement('div');
-mapAndStock.className = 'map-and-stock';
-mapAreaFrame.before(mapAndStock);
-mapAndStock.append(mapAreaFrame, byId('cellInfo'), stockPanel);
-const compactMap = matchMedia('(max-width: 1000px)');
-const syncStockDisclosure = () => { byId('stock-details').open = !compactMap.matches; };
-compactMap.addEventListener('change', syncStockDisclosure);
-syncStockDisclosure();
+// Keep product lookup data available until its panel has a new location.
+stockPanel.hidden = true;
+document.querySelector('.warehouse-plan').after(stockPanel);
 let connected = false;
 let session = 0;
-let loading = false;
+const pendingRefreshes = new Map();
 let submitting = false;
-let refreshQueued = false;
 let openFormRequest = 0;
 let lastUpdate = null;
 let mapError = '';
@@ -125,7 +118,16 @@ let catalogPending = null;
 let submissionNotice = '';
 let selectedProduct = '';
 const mapProduct = byId('live-product');
-const mapChoice = mountChoice(mapProduct, {searchable:true, placeholder:'Название товара или артикул', onOpen:loadMapProducts});
+let mapVisibleProducts = [];
+const mapChoice = mountChoice(mapProduct, {
+  searchable:true, placeholder:'Название товара или артикул', pageSize:8,
+  onOpen:() => void loadMapProducts(),
+  onVisible:ids => {
+    mapVisibleProducts = ids;
+    if (S.active === 7) requestProductAmounts(ids.length ? 250 : 0);
+  },
+  optionSuffix: mapProductAmount,
+});
 
 const notifyError = error => toast(error.message, true);
 const updated = date => date?.toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit', second:'2-digit'});
@@ -163,7 +165,6 @@ doLogin = async function () {
     applyCells(cells);
     S.user = byId('login').value.trim();
     go(3);
-    void refresh(true);
   } catch (error) {
     service.hidden = false;
     notifyError(error);
@@ -176,7 +177,13 @@ doLogin = async function () {
 function disconnect() {
   connected = false;
   session++;
+  pendingRefreshes.clear();
   pendingStock.clear();
+  mapVisibleProducts = [];
+  catalogAmountCache.clear();
+  clearTimeout(catalogAmountTimer);
+  catalogAmountTimer = null;
+  catalogLimit = catalogPageSize;
   hideVoice();
   discardTaskDraft();
   chosenAddress = chosenZone = null;
@@ -187,11 +194,18 @@ function disconnect() {
   dashboard.cells = dashboard.tasks = dashboard.operations = null;
   dashboard.updated.clear();
   dashboard.errors.clear();
+  analytics('query').value = '';
+  analytics('product-stock').textContent = '';
   applyCells([]);
   D.orders = [];
   renderOrders();
   closeOrder();
   catalog = catalogPending = null;
+  catalogRows = [];
+  catalogBarcodeMatch = null;
+  catalogMessage = '';
+  byId('catalog-query').value = '';
+  renderProductCatalog();
   mapProduct.replaceChildren(new Option('', ''));
   mapChoice.refresh();
   mapProduct.dispatchEvent(new Event('change'));
@@ -221,7 +235,7 @@ function applyCells(cells) {
   renderMap();
   if (S.active === 8 && !submitting) syncDestinationChoices();
   if (S.active === 3) renderDashboard();
-  if (S.active === 10) renderTools();
+  if (S.active === 12) renderAnalytics();
 }
 
 function groupCells(cells, field) {
@@ -234,8 +248,53 @@ function groupCells(cells, field) {
   return groups;
 }
 
+const heatWindowDays = 7;
+
+function mapHeat(zones) {
+  const operations = dashboard.operations;
+  const byCell = new Map();
+  let total = 0;
+  let max = 0;
+  if (!mapView.heat) return {byCell, max};
+  const legend = byId('mapHeatLegend');
+  if (operations === null) {
+    legend.textContent = dashboard.errors.has('operations')
+      ? 'Журнал отборов недоступен.'
+      : 'Загружаем журнал отборов…';
+    return {byCell, max};
+  }
+  const product = selectedProduct ? catalog?.find(item => item.id === selectedProduct) : null;
+  const uniqueName = product && catalog.filter(item => item.name === product.name).length === 1;
+  const cutoff = Date.now() - heatWindowDays * 86400_000;
+  const known = new Set([...zones.values()].flat().map(cell => cell.address));
+  for (const op of operations) {
+    if (op.type !== 'Отбор' || !known.has(op.from) || op.quantity <= 0 ||
+        !(Date.parse(op.completedAt) >= cutoff) ||
+        (selectedProduct && !(op.productId ? op.productId === selectedProduct :
+          uniqueName && op.product === product.name))) continue;
+    const count = (byCell.get(op.from) ?? 0) + 1;
+    byCell.set(op.from, count);
+    max = Math.max(max, count);
+    total++;
+  }
+  legend.textContent = `За ${heatWindowDays} дней · ${product ? product.name + ' · ' : ''}${formatCount(total)} отборов · ${max ? 'цвет от 0 до ' + max + ' на ячейку' : 'нет активности'}${dashboard.errors.has('operations') ? ' · данные устарели' : ''}`;
+  if (max) {
+    const scale = document.createElement('span');
+    scale.className = 'heat-gradient';
+    scale.setAttribute('aria-hidden', 'true');
+    legend.append(scale);
+  }
+  return {byCell, max};
+}
+
+mapHeatToggled = function (enabled) {
+  renderMap();
+  if (enabled) refresh();
+};
+
 renderMap = function () {
   const zones = groupCells(allCells, 'zone');
+  const heat = mapHeat(zones);
   const warehouse = WHD[0];
   const label = mapError
     ? `${mapError}${lastUpdate ? ' Последнее обновление: ' + updated(lastUpdate) : ''}`
@@ -251,17 +310,21 @@ renderMap = function () {
     const count = cells.filter(c => c.occupied).length;
     const rows = groupCells(cells, 'row');
     const columns = [...new Set(cells.map(c => c.column))].sort((a,b) => a-b);
-    const displayColumns = rows.size === 1 ? Math.min(5, columns.length) : columns.length;
-    const tiles = [...rows.values()].map(shelves => {
+    const displayColumns = columns.length;
+    const tiles = [...rows].sort(([a],[b]) => Number(a) - Number(b)).map(([,shelves]) => {
       const positions = new Map(shelves.map(cell => [cell.column, cell]));
       return `<div class="cells" style="--column-count:${displayColumns}">${columns.map(column => {
         const c = positions.get(column);
         if (!c) return '<span></span>';
         const quantity = stock?.get(c.address);
-        const description = `${c.address} · ${c.occupied ? 'Занята' : 'Свободна'}${quantity ? ' · ' + quantity + ' шт.' + (stockError ? ' · устарело' : '') : ''}`;
-        return `<button type="button" class="cell ${c.occupied ? '' : 'e'} ${c.address === chosenAddress ? 'sel' : ''} ${quantity > 0 ? 'stock-match' : ''}"
+        const picks = heat.byCell.get(c.address) ?? 0;
+        const temperature = picks ? (35 + 65 * picks / heat.max).toFixed(2) : 0;
+        const heatStyle = picks ? ` style="--heat-strength:${temperature}%"` : '';
+        const heatDescription = mapView.heat && heat.max ? ` · отборов за 7 дней: ${picks}` : '';
+        const description = `${c.address} · ${c.occupied ? 'Занята' : 'Свободна'}${quantity ? ' · ' + quantity + ' шт.' + (stockError ? ' · устарело' : '') : ''}${heatDescription}`;
+        return `<button type="button"${heatStyle} class="cell ${picks ? 'hot-cell' : ''} ${c.occupied ? '' : 'e'} ${c.address === chosenAddress ? 'sel' : ''} ${quantity > 0 ? 'stock-match' : ''}"
           data-act="live-cell" data-address="${esc(c.address)}" data-focus-key="cell:${esc(c.address)}" aria-pressed="${c.address === chosenAddress}" aria-label="${esc(description)}" title="${esc(description)}"
-          >${esc(c.address)}${c.occupied ? '<span class="bar" style="width:100%"></span>' : ''}${quantity > 0 ? '<span class="match-dot" aria-hidden="true"></span>' : ''}</button>`;
+          >${quantity > 0 ? formatCount(quantity) + ' шт.' : esc(c.address)}${c.occupied ? '<span class="bar" style="width:100%"></span>' : ''}${quantity > 0 ? '<span class="match-dot" aria-hidden="true"></span>' : ''}</button>`;
       }).join('')}</div>`;
     }).join('');
     return `<div class="sector ${zone === chosenZone ? 'sel' : ''}" data-act="sector" data-s="${si}">
@@ -269,10 +332,12 @@ renderMap = function () {
   }).join('') || `<div class="empty" style="grid-column:1/-1">${connected && lastUpdate ? 'В схеме склада пока нет ячеек' : 'Ожидание данных склада…'}</div>`);
   renderCell();
   renderStock();
+  mapView.rendered();
 };
 
 function renderCell() {
   const info = byId('cellInfo');
+  info.hidden = !chosenAddress;
   if (chosenAddress) {
     const details = cellDetails
       ? cellDetails.map(c => `<button class="cell-product" type="button" data-act="cell-product"
@@ -282,15 +347,9 @@ function renderCell() {
     const warning = cellError && (cellUpdated
       ? `Данные ячейки устарели. Последнее обновление: ${updated(cellUpdated)}. ${cellError}`
       : `Содержимое ячейки неизвестно. ${cellError}`);
-    renderControls(info, `<div class="cell-summary"><strong>Содержимое ячейки <span class="code">${esc(chosenAddress)}</span></strong>
-      <span>${details}${warning ? '<br>' + esc(warning) : ''}</span></div>
+    renderControls(info, `${cellPanelHeader(chosenAddress)}
+      <div class="cell-summary"><span>${details}${warning ? '<br>' + esc(warning) : ''}</span></div>
       <button class="btn" data-act="live-cell-order" data-focus-key="cell-order">${ic('plus')} Создать задание</button>`);
-  } else if (chosenZone) {
-    const cells = allCells.filter(c => c.zone === chosenZone);
-    renderControls(info, `<span class="code">${esc(chosenZone)}</span>
-      <span><b>Сектор «${esc(chosenZone)}»</b> · ${cells.length} ячеек · занято ${cells.filter(c => c.occupied).length}</span>`);
-  } else {
-    renderControls(info, '<span class="mut">Выберите сектор или ячейку на карте склада</span>');
   }
 }
 
@@ -324,7 +383,7 @@ function selectCell(address, reveal = false) {
   if (reveal) {
     const tile = [...mapArea().querySelectorAll('[data-address]')]
       .find(button => button.dataset.address === address);
-    tile?.scrollIntoView({block:'nearest'});
+    mapView.reveal(tile);
   }
   void refreshCell(address);
 }
@@ -336,6 +395,16 @@ function clearCellSelection() {
   cellUpdated = null;
   cellError = '';
 }
+
+dismissMapSelection = function () {
+  if (chosenAddress === null && chosenZone === null) return;
+  chosenZone = null;
+  clearCellSelection();
+  mapArea().querySelectorAll('.sel').forEach(element => element.classList.remove('sel'));
+  mapArea().querySelectorAll('[aria-pressed=true]').forEach(element => element.setAttribute('aria-pressed', 'false'));
+  renderCell();
+  mapView.rendered();
+};
 
 pick = function (si) {
   const zone = [...new Set(allCells.map(c => c.zone))][si];
@@ -371,11 +440,20 @@ function renderStock() {
     }).join(''));
 }
 
+function mapProductAmount(productId) {
+  if (selectedProduct === productId && stock) {
+    const total = [...stock.values()].reduce((sum, quantity) => sum + quantity, 0);
+    return formatCount(total) + ' шт.' + (stockError ? ' · устарело' : '');
+  }
+  return catalogAmount(productId);
+}
+
 function resetStock(productId) {
   stockRequest++;
   selectedProduct = productId;
   stock = stockUpdated = null;
   stockError = '';
+  mapChoice.refreshLabels();
   renderMap();
 }
 
@@ -448,12 +526,14 @@ async function refreshStock(productId) {
     const positions = await positiveStock(productId);
     if (request !== stockRequest || session !== currentSession || selectedProduct !== productId) return;
     stock = positions;
+    rememberProductAmount(productId, positions);
     stockUpdated = new Date();
     stockError = '';
   } catch (error) {
     if (request !== stockRequest || session !== currentSession || selectedProduct !== productId) return;
     stockError = error.message;
   }
+  mapChoice.refreshLabels();
   renderMap();
 }
 
@@ -470,11 +550,13 @@ async function selectCellProduct(productId) {
   byId('stock-details').open = true;
 }
 
+const orderStatus = order => order.status === 'active' ? (order.employeeId ? 'В работе' : 'Свободно') : ST[order.status][1];
+const orderEmployee = order => order.employeeName || (order.status === 'active' ? 'Не назначен' : 'Не указан');
 const taskNotice = document.createElement('p');
 taskNotice.className = 'dashnotice';
 taskNotice.setAttribute('role','status');
 byId('ordTabs').before(taskNotice);
-orderHead.innerHTML = '<span>Номер</span><span>Операция</span><span>Товар</span><span class="numeric">План, шт.</span><span>Маршрут</span><span class="numeric">Факт, шт.</span><span>Статус</span>';
+orderHead.innerHTML = '<span>Номер</span><span>Операция</span><span>Товар</span><span class="numeric">План, шт.</span><span>Маршрут</span><span class="numeric">Факт, шт.</span><span>Исполнитель</span><span>Статус</span>';
 const taskTable = document.createElement('div');
 taskTable.className = 'task-table scroll';
 taskTable.setAttribute('role', 'group');
@@ -495,29 +577,54 @@ renderOrders = function () {
     `<button type="button" class="row live-order-row" data-act="ord-open" data-id="${esc(o.id)}" data-focus-key="order:${esc(o.id)}">
       <span class="task-number" title="${esc(o.id)}">${esc(taskNumber(o.id))}</span><span class="b">${esc(o.type)}</span>
       <span>${esc(o.product)}</span><span class="numeric">${formatCount(o.qty)}</span><span class="mut">${esc(route(o))}</span>
-      <span class="numeric">${o.actual == null ? '—' : formatCount(o.actual)}</span><span><i class="badge ${ST[o.status][0]}">${ST[o.status][1]}</i></span>
+      <span class="numeric">${o.actual == null ? '—' : formatCount(o.actual)}</span>
+      <span class="order-employee ${o.employeeId ? '' : 'mut'}">${esc(orderEmployee(o))}</span><span><i class="badge ${ST[o.status][0]}">${orderStatus(o)}</i></span>
     </button>`
   ).join('') : '<div class="empty">Заданий в этой категории нет</div>');
 };
 const route = o => [o.from, o.to].filter(Boolean).join(' → ') || '—';
+function formatTaskDuration(startedAt, completedAt) {
+  const started = Date.parse(startedAt);
+  const completed = Date.parse(completedAt);
+  if (!Number.isFinite(started) || !Number.isFinite(completed) || completed < started) return null;
+  const seconds = Math.floor((completed - started) / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return [hours ? hours + ' ч' : '', minutes ? minutes + ' мин' : '',
+    !hours ? seconds % 60 + ' с' : ''].filter(Boolean).join(' ');
+}
 openOrder = function (id) {
   const o = D.orders.find(order => order.id === id);
   if (!o) { closeOrder(); return; }
   S.selOrder = id;
   const modal = byId('ordModal');
   const opening = !modal.classList.contains('show');
+  const operation = o.status === 'done' && dashboard.operations?.find(item => item.taskId === o.id);
+  const completed = operation && Number.isFinite(Date.parse(operation.completedAt))
+    ? dateTime.format(new Date(operation.completedAt))
+    : dashboard.errors.has('operations') ? 'Журнал недоступен'
+    : dashboard.operations == null ? 'Загружаем время…' : 'В журнале время не найдено';
+  const duration = formatTaskDuration(o.startedAt, operation?.completedAt);
+  const durationText = duration ?? (o.startedAt ? 'Время выполнения недоступно' : 'Время начала не зафиксировано');
   renderControls(modal, `<div class="modal" role="dialog" aria-modal="true" aria-label="Складское задание">
     <div class="mhead"><div><h3>Задание ${esc(taskNumber(o.id))}</h3>
-      <span class="badge ${ST[o.status][0]}">${ST[o.status][1]}</span></div>
+      <span class="badge ${ST[o.status][0]}">${orderStatus(o)}</span></div>
     <button class="xbtn" data-act="om-close" data-focus-key="order-close-icon" aria-label="Закрыть">${ic('x')}</button></div>
     <div class="grid2">
       <div><label class="fl">Операция</label>${esc(o.type)}</div><div><label class="fl">Товар</label>${esc(o.product)}</div>
       <div><label class="fl">План</label>${formatCount(o.qty)} шт.</div><div><label class="fl">Факт</label>${o.actual == null ? '—' : formatCount(o.actual) + ' шт.'}</div>
       <div><label class="fl">Откуда</label>${esc(o.from || '—')}</div><div><label class="fl">Куда</label>${esc(o.to || '—')}</div>
+      <div><label class="fl">Исполнитель</label>${esc(orderEmployee(o))}</div>
+      <div><label class="fl">ID исполнителя</label><code class="employee-id">${esc(o.employeeId || '—')}</code></div>
+      ${o.status === 'done' ? `<div><label class="fl">Выполнено</label>${esc(completed)}</div>
+        <div><label class="fl">Выполнено за</label>${esc(durationText)}</div>` : ''}
     </div><div class="task-id"><span class="fl">Полный номер</span><div><code>${esc(o.id)}</code>
       <button class="btn ghost" type="button" data-act="copy-task-id" data-focus-key="copy-task-id">Копировать</button></div></div></div>`);
   modal.classList.add('show');
-  if (opening) modal.querySelector('button').focus();
+  if (opening) {
+    modal.querySelector('button').focus();
+    if (o.status === 'done') refresh(false, true);
+  }
 
 };
 
@@ -544,14 +651,6 @@ sourceStatus.id = 'source-stock-status';
 sourceStatus.className = 'source-stock-status';
 sourceStatus.setAttribute('role', 'status');
 byId('live-from').parentElement.append(sourceStatus);
-const purchaseWarehouse = byId('nf-wh');
-const fixedWarehouse = document.createElement('input');
-fixedWarehouse.className = 'inp';
-fixedWarehouse.id = purchaseWarehouse.id;
-fixedWarehouse.value = purchaseWarehouse.value;
-fixedWarehouse.readOnly = true;
-fixedWarehouse.setAttribute('aria-label', 'Склад');
-purchaseWarehouse.replaceWith(fixedWarehouse);
 const taskFormTools = document.createElement('div');
 taskFormTools.className = 'tabs task-tools';
 taskFormTools.innerHTML = '<button class="btn ghost" type="button" data-act="voice-task">Заполнить голосом</button>';
@@ -829,10 +928,12 @@ async function applyVoice() {
 }
 
 async function requestPlacement() {
+  if (placementButton.disabled) return;
   const productId = byId('live-order-product').value;
   const quantity = byId('live-qty').valueAsNumber;
   if (!validateTask({productId, quantity})) return;
   const revision = ++adviceRevision;
+  placementButton.disabled = true;
   suggestion = null;
   adviceBox.hidden = false;
   adviceBox.textContent = 'Подбираем адрес по остаткам и открытым заданиям…';
@@ -849,6 +950,8 @@ async function requestPlacement() {
       <button class="btn ghost" type="button" data-act="apply-placement">Выбрать</button>`;
   } catch (error) {
     if (revision === adviceRevision) adviceBox.textContent = error.message;
+  } finally {
+    placementButton.disabled = false;
   }
 }
 
@@ -875,7 +978,7 @@ async function loadFormProducts() {
   }
 }
 
-function openForm(address, placement = false) {
+function openForm(address) {
   hideVoice();
   if (draftDirty) {
     formNotice.textContent = 'Восстановлен черновик задания.';
@@ -887,7 +990,7 @@ function openForm(address, placement = false) {
   formCell = address ?? '';
   initialTaskProduct = address ? selectedProduct : '';
   formBack.innerHTML = `${ic('back')}${{
-    3: 'К дашборду', 5: 'К заданиям', 7: 'К карте', 10: 'К инструментам'
+    3: 'К дашборду', 5: 'К заданиям', 7: 'К карте'
   }[formOrigin] ?? 'К заданиям'}`;
   formNotice.textContent = '';
   discardTaskDraft();
@@ -901,7 +1004,7 @@ function openForm(address, placement = false) {
   syncTaskChoices();
   updateAddressFields();
   go(8);
-  (placement ? productChoice : typeChoice).trigger.focus();
+  typeChoice.trigger.focus();
   void loadFormProducts();
 }
 
@@ -953,118 +1056,291 @@ createOrder = async function () {
   }
 };
 
-async function refresh(afterMutation = false) {
-  if (!connected) return;
-  if (loading) {
-    refreshQueued ||= afterMutation;
+async function refreshPart(key, load, afterMutation = false) {
+  const pending = pendingRefreshes.get(key);
+  if (pending) {
+    pending.queued ||= afterMutation;
     return;
   }
-  const currentSession = session;
-  loading = true;
+  const request = {queued:false};
+  pendingRefreshes.set(key, request);
   try {
-    await Promise.all([
-      callHost('cells').then(cells => {
-        if (currentSession !== session) return;
+    await load(() => pendingRefreshes.get(key) === request && !request.queued);
+  } finally {
+    if (pendingRefreshes.get(key) === request) {
+      pendingRefreshes.delete(key);
+      if (request.queued) void refreshPart(key, load);
+    }
+  }
+}
+
+function refresh(afterMutation = false, forceJournal = false) {
+  if (!connected) return;
+  const page = S.active;
+  if (page === 3 || page === 7 || page === 12 || afterMutation) {
+    void refreshPart('cells', async isCurrent => {
+      try {
+        const cells = await callHost('cells');
+        if (!isCurrent()) return;
         mapError = '';
         dashboard.errors.delete('cells');
         applyCells(cells);
-      }, error => {
-        if (currentSession !== session) return;
-        mapError = error.message;
+      } catch (error) {
+        if (!isCurrent()) return;
+        mapError = `Не удалось обновить карту. ${error.message}`;
         dashboard.errors.set('cells', 'Схема склада временно недоступна.');
         renderMap();
-        if (S.active === 10) renderTools();
-      }),
-      callHost('tasks').then(tasks => {
-        if (currentSession !== session || refreshQueued) return;
+        if (S.active === 3) renderDashboard();
+        if (S.active === 12) renderAnalytics();
+      }
+    }, afterMutation);
+  }
+  if (page === 3 || page === 5 || page === 12 || afterMutation) {
+    void refreshPart('tasks', async isCurrent => {
+      try {
+        const tasks = await callHost('tasks');
+        if (!isCurrent()) return;
         taskError = '';
         D.orders = tasks;
         dashboard.tasks = tasks;
         dashboard.updated.set('tasks', Date.now());
         dashboard.errors.delete('tasks');
-        renderOrders();
         if (S.selOrder) openOrder(S.selOrder);
-      }, error => {
-        if (currentSession !== session) return;
+      } catch (error) {
+        if (!isCurrent()) return;
         taskError = error.message;
         dashboard.errors.set('tasks', 'Задания временно недоступны.');
-        renderOrders();
-      }),
-      callHost('operations').then(operations => {
-        if (currentSession !== session) return;
+      }
+      renderOrders();
+      if (S.active === 3) renderDashboard();
+      if (S.active === 12) renderAnalytics();
+    }, afterMutation);
+  }
+  const completedCardOpen = page === 5 && D.orders.some(order =>
+    order.id === S.selOrder && order.status === 'done');
+  if (page === 3 || page === 12 || (page === 7 && mapView.heat) ||
+      (completedCardOpen && (forceJournal || (dashboard.updated.get('operations') ?? 0) < Date.now() - 15_000))) {
+    void refreshPart('operations', async isCurrent => {
+      try {
+        const operations = await callHost('operations');
+        if (!isCurrent()) return;
         dashboard.operations = operations;
         dashboard.updated.set('operations', Date.now());
         dashboard.errors.delete('operations');
-      }, () => {
-        if (currentSession !== session) return;
+      } catch (_) {
+        if (!isCurrent()) return;
         dashboard.errors.set('operations', 'Журнал операций временно недоступен.');
-      }),
-      chosenAddress ? refreshCell(chosenAddress) : null,
-      selectedProduct ? refreshStock(selectedProduct) : null,
-      S.active === 8 && !readingVoice && !submitting ? refreshSourceChoices(undefined, true) : null,
-    ]);
-  } finally {
-    loading = false;
-    if (S.active === 3) renderDashboard();
-    if (refreshQueued || currentSession !== session) {
-      refreshQueued = false;
-      void refresh();
-    }
+      }
+      if (S.active === 3) renderDashboard();
+      if (S.active === 12) renderAnalytics();
+      if (S.active === 7 && mapView.heat) renderMap();
+      if (S.active === 5 && S.selOrder) openOrder(S.selOrder);
+    });
+  }
+  if (page === 7) {
+    void refreshPart('mapDetails', async () => {
+      await Promise.all([
+        chosenAddress ? refreshCell(chosenAddress) : null,
+        selectedProduct ? refreshStock(selectedProduct) : null,
+      ]);
+    });
+  }
+  if (page === 8 && !readingVoice && !submitting) {
+    void refreshPart('taskSource', () => refreshSourceChoices(undefined, true));
   }
 }
 
-body(6).querySelector('.head p').textContent = 'Локальные черновики закупок на время работы приложения';
-body(6).querySelector('h2').textContent = 'Черновики закупок';
-body(6).querySelector('[data-act=form-new]').innerHTML = `${ic('plus')}Создать черновик`;
-body(9).querySelector('h2').textContent = 'Новый черновик закупки';
-body(9).querySelector('.backlink').innerHTML = `${ic('back')}К черновикам`;
-body(9).querySelector('[data-act=form-create]').textContent = 'Создать черновик';
-const renderPurchaseForms = renderForms;
-renderForms = function () {
-  if (D.forms.length) renderPurchaseForms();
-  else renderControls(byId('formList'), '<p class="empty">Черновиков пока нет.</p>');
-};
-const createDraft = createForm;
-createForm = function () {
-  const previous = D.forms.length;
-  createDraft();
-  if (D.forms.length > previous) {
-    D.forms[0].status = 'Черновик';
-    renderForms();
+const navigate = go;
+go = function (id) {
+  const previous = S.active;
+  if (previous === 7 && id !== 7) dismissMapSelection();
+  if ((previous === 11 && id !== 11) || (previous === 7 && id !== 7)) {
+    clearTimeout(catalogAmountTimer);
+    catalogAmountTimer = null;
   }
+  navigate(id);
+  if (id !== previous && !submitting) refresh();
 };
 
-const toolsCell = byId('tools-cell');
-const toolsChoice = mountChoice(toolsCell, {searchable:true, placeholder:'Например, A-1-2', normalize:normalizeAddress});
-let toolsAddresses = '';
+const catalogAmountCache = new Map();
+const catalogAmountsInFlight = new Set();
+const catalogStockConcurrency = 3;
+let catalogAmountTimer = null;
 
-function renderTools() {
-  statusText(byId('tools-status'), mapError
-    ? `Схема склада временно недоступна.${lastUpdate ? ' Последнее обновление: ' + updated(lastUpdate) : ''}`
-    : `Ячеек на складе: ${allCells.length}`);
-  const addresses = allCells.map(cell => cell.address);
-  const signature = JSON.stringify(addresses);
-  if (signature !== toolsAddresses) {
-    toolsAddresses = signature;
-    populateChoice(toolsCell, toolsChoice, addresses.map(address => ({id:address, name:address})),
-      toolsCell.value, 'В схеме склада пока нет ячеек');
+function catalogAmount(productId) {
+  const entry = catalogAmountCache.get(productId);
+  if (!entry || entry.total == null) {
+    return entry && !catalogAmountsInFlight.has(productId) ? 'Недоступно' : '—';
   }
-  const empty = allCells.filter(cell => !cell.occupied);
-  statusText(byId('tools-empty-count'), String(empty.length));
-  renderControls(byId('tools-empty'), empty.map(({address}) =>
-    `<button class="btn ghost" type="button" data-act="tools-cell" data-address="${esc(address)}"
-      data-focus-key="tools:${esc(address)}">${esc(address)} ${ic('arrow')}</button>`
-  ).join('') || '<p>По схеме склада пустых ячеек нет.</p>');
+  return formatCount(entry.total) + ' шт.' + (entry.failed ? ' · устарело' : '');
 }
 
-function openMapCell(address) {
-  if (!address) return;
+function syncProductCatalog() {
+  catalogCanOpenMap = true;
+  catalogRows = (catalog ?? []).map(item => ({...item, amount:catalogAmount(item.id)}));
+  if (S.active === 11) renderProductCatalog();
+}
+
+function rememberProductAmount(productId, positions) {
+  const total = [...positions.values()].reduce((sum, quantity) => sum + quantity, 0);
+  catalogAmountCache.set(productId, {total, until:Date.now() + 60_000});
+}
+
+function loadVisibleProductAmounts() {
+  if (!connected || catalogAmountTimer != null) return;
+  const onMap = S.active === 7;
+  const visible = onMap ? mapVisibleProducts : S.active === 11 ? visibleProducts().map(item => item.id) : [];
+  const limit = onMap ? catalogStockConcurrency - 1 : catalogStockConcurrency;
+  const currentSession = session;
+  const now = Date.now();
+  for (const id of visible) {
+    if (catalogAmountsInFlight.size >= limit) break;
+    const cached = catalogAmountCache.get(id);
+    if (catalogAmountsInFlight.has(id) || (cached && cached.until > now)) continue;
+    catalogAmountsInFlight.add(id);
+    void positiveStock(id).then(positions => {
+      if (session === currentSession) rememberProductAmount(id, positions);
+    }).catch(() => {
+      if (session !== currentSession) return;
+      catalogAmountCache.set(id, {total:cached?.total, failed:true, until:Date.now() + 15_000});
+    }).finally(() => {
+      catalogAmountsInFlight.delete(id);
+      if (S.active === 11) syncProductCatalog();
+      if (S.active === 7) mapChoice.refreshLabels();
+      loadVisibleProductAmounts();
+    });
+  }
+}
+
+function requestProductAmounts(wait = 0) {
+  clearTimeout(catalogAmountTimer);
+  catalogAmountTimer = null;
+  if (!wait) {
+    loadVisibleProductAmounts();
+    return;
+  }
+  catalogAmountTimer = setTimeout(() => {
+    catalogAmountTimer = null;
+    loadVisibleProductAmounts();
+  }, wait);
+}
+requestCatalogAmounts = requestProductAmounts;
+
+openCatalog = async function () {
+  const currentSession = session;
+  catalogMessage = catalog ? '' : 'Загружаем каталог…';
+  syncProductCatalog();
+  try {
+    await loadCatalog();
+    if (session !== currentSession) return;
+    catalogMessage = '';
+  } catch {
+    if (session !== currentSession) return;
+    catalogMessage = 'Каталог временно недоступен. Откройте раздел ещё раз.';
+  }
+  syncProductCatalog();
+  requestCatalogAmounts();
+};
+
+async function showCatalogProduct(productId) {
+  const currentSession = session;
+  await loadMapProducts();
+  if (session === currentSession && catalog?.some(item => item.id === productId) &&
+      !Array.from(mapProduct.options).some(option => option.value === productId)) {
+    populateChoice(mapProduct, mapChoice, catalog);
+  }
+  if (session !== currentSession || S.active !== 11 ||
+      !Array.from(mapProduct.options).some(option => option.value === productId)) return;
   go(7);
-  selectCell(address, true);
+  mapProduct.value = productId;
+  mapProduct.dispatchEvent(new Event('change'));
 }
-toolsCell.addEventListener('change', () => openMapCell(toolsCell.value));
 
-const guarded = new Set(['pick-wh','ord-add','ord-open','order-create','form-new','form-create','live-cell','live-cell-order']);
+async function analyticsProduct(name, checkStock = false, productId) {
+  const currentSession = session;
+  const output = analytics('product-stock');
+  const current = () => currentSession === session && S.active === 12 &&
+    (!checkStock || analytics('query').value.trim() === name);
+  if (!name) {
+    output.textContent = 'Введите точное название товара.';
+    return;
+  }
+  if (checkStock) output.textContent = 'Сверяем остатки…';
+  try {
+    const products = await loadCatalog();
+    if (!current()) return;
+    const matches = products.filter(product => productId ? product.id === productId : normalizeChoice(product.name) === normalizeChoice(name));
+    if (matches.length !== 1) {
+      output.textContent = 'Укажите однозначное название или название с артикулом из каталога.';
+      return;
+    }
+    const product = matches[0];
+    if (!checkStock) {
+      await loadMapProducts();
+      if (!current()) return;
+      go(7);
+      mapProduct.value = product.id;
+      mapProduct.dispatchEvent(new Event('change'));
+      return;
+    }
+    const positions = await positiveStock(product.id);
+    if (!current()) return;
+    rememberProductAmount(product.id,positions);
+    const total = [...positions.values()].reduce((sum, quantity) => sum + quantity,0);
+    const picked = dashboard.operations?.some(op => op.type === 'Отбор' && (op.productId ? op.productId === product.id : op.product === product.name) &&
+      Date.parse(op.completedAt) >= (analytics('period').value === 'today'
+        ? new Date().setHours(0,0,0,0) : Date.now() - Number(analytics('period').value) * dayMs));
+    output.textContent = `${product.name} · ${formatCount(total)} шт. · ${positions.size} ячеек` +
+      (total > 0 && picked === false && !dashboard.errors.has('operations') ? ' · есть остаток, отборов за период нет' : '');
+  } catch {
+    if (current()) output.textContent = 'Не удалось получить данные товара.';
+  }
+}
+
+let barcodeRequest = 0;
+async function lookupCatalogBarcode() {
+  const field = byId('catalog-query');
+  const code = field.value.trim();
+  const request = ++barcodeRequest;
+  const currentSession = session;
+  const current = () => connected && session === currentSession && request === barcodeRequest &&
+    S.active === 11 && field.value.trim() === code;
+  catalogBarcodeMatch = null;
+  if (!code) {
+    catalogMessage = 'Введите штрихкод с этикетки.';
+    renderProductCatalog();
+    return;
+  }
+  catalogMessage = 'Ищем товар по штрихкоду…';
+  renderProductCatalog();
+  try {
+    const product = await callHost('productByBarcode', {code});
+    if (!current()) return;
+    if (product) {
+      if (!catalog?.some(item => item.id === product.id)) catalog = [...(catalog ?? []), product];
+      catalogBarcodeMatch = product.id;
+      catalogMessage = 'Товар найден по штрихкоду.';
+      syncProductCatalog();
+      requestCatalogAmounts();
+    } else {
+      catalogMessage = 'По этому штрихкоду товар не найден.';
+      renderProductCatalog();
+    }
+  } catch (error) {
+    if (!current()) return;
+    catalogMessage = error.message || 'Поиск по штрихкоду недоступен.';
+    renderProductCatalog();
+  }
+}
+byId('catalog-query').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && /^\d+$/.test(event.currentTarget.value.trim())) {
+    event.preventDefault();
+    void lookupCatalogBarcode();
+  }
+});
+byId('catalog-query').addEventListener('input', () => { barcodeRequest++; });
+
+const guarded = new Set(['pick-wh','ord-add','ord-open','order-create','catalog-product','live-cell','live-cell-order']);
 world.addEventListener('click', event => {
   const target = event.target.closest('[data-act], [data-nav]');
   if (!target) return;
@@ -1119,8 +1395,7 @@ world.addEventListener('click', event => {
   } else if (action === 'live-cell') {
     consume();
     if (chosenAddress === target.dataset.address) {
-      clearCellSelection();
-      renderMap();
+      dismissMapSelection();
     } else selectCell(target.dataset.address);
   } else if (action === 'cell-product') {
     consume();
@@ -1130,17 +1405,32 @@ world.addEventListener('click', event => {
     selectCell(target.dataset.address, true);
   } else if (action === 'refresh-live') {
     consume();
-    if (S.active === 7) void loadMapProducts(true);
+    if (S.active === 7) {
+      void loadMapProducts(true);
+      for (const id of mapVisibleProducts) catalogAmountCache.delete(id);
+      requestProductAmounts();
+    }
     void refresh();
   } else if (action === 'clear-product') {
     consume();
     mapProduct.value = '';
     mapProduct.dispatchEvent(new Event('change'));
     mapChoice.trigger.focus();
-  } else if (action === 'tools-cell' || action === 'tools-placement') {
+  } else if (action === 'analytics-product' || action === 'analytics-stock' || action === 'analytics-cell') {
     consume();
-    if (action === 'tools-cell') openMapCell(target.dataset.address);
-    else openForm(null, true);
+    if (action === 'analytics-cell') {
+      go(7);
+      selectCell(target.dataset.name, true);
+    } else {
+      const checkStock = action === 'analytics-stock';
+      void analyticsProduct(checkStock ? analytics('query').value.trim() : target.dataset.name, checkStock, target.dataset.product);
+    }
+  } else if (action === 'catalog-barcode') {
+    consume();
+    void lookupCatalogBarcode();
+  } else if (action === 'catalog-product') {
+    consume();
+    void showCatalogProduct(target.dataset.product);
   }
 }, true);
 

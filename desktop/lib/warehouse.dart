@@ -18,13 +18,17 @@ typedef Json = Map<String, dynamic>;
 const maxPlannedQuantity = 999999999;
 
 class Product {
-  const Product(this.id, this.name);
+  const Product(this.id, this.name, {this.barcode});
 
-  factory Product.fromJson(Json data) =>
-      Product(data['id'] as String, data['name'] as String);
+  factory Product.fromJson(Json data) => Product(
+    data['id'] as String,
+    data['name'] as String,
+    barcode: data['barcode'] as String?,
+  );
 
   final String id;
   final String name;
+  final String? barcode;
 }
 
 class WarehouseCell {
@@ -99,6 +103,35 @@ class TaskDraft {
   };
 }
 
+class WarehouseEmployee {
+  const WarehouseEmployee(this.id, {this.lastName, this.firstName});
+
+  static WarehouseEmployee? fromJson(Json data) {
+    final id = data['employeeId'] as String?;
+    if (id == null || id.isEmpty) return null;
+    return WarehouseEmployee(
+      id,
+      lastName: data['employeeLastName'] as String?,
+      firstName: data['employeeFirstName'] as String?,
+    );
+  }
+
+  final String id;
+  final String? lastName;
+  final String? firstName;
+
+  String get label {
+    final name = [lastName, firstName]
+        .whereType<String>()
+        .map((part) => part.trim())
+        .where((part) => part.isNotEmpty)
+        .join(' ');
+    return name.isEmpty
+        ? 'Кладовщик · …${id.length > 8 ? id.substring(id.length - 8) : id}'
+        : name;
+  }
+}
+
 class WarehouseTask {
   const WarehouseTask({
     required this.id,
@@ -108,6 +141,8 @@ class WarehouseTask {
     required this.productName,
     required this.plannedQuantity,
     this.actualQuantity,
+    this.employee,
+    this.startedAt,
     this.from,
     this.to,
   });
@@ -120,6 +155,8 @@ class WarehouseTask {
     productName: data['productName'] as String,
     plannedQuantity: data['plannedQty'] as int,
     actualQuantity: data['actualQty'] as int?,
+    employee: WarehouseEmployee.fromJson(data),
+    startedAt: DateTime.tryParse(data['startedAt'] as String? ?? ''),
     from: data['from'] as String?,
     to: data['to'] as String?,
   );
@@ -131,6 +168,8 @@ class WarehouseTask {
   final String productName;
   final int plannedQuantity;
   final int? actualQuantity;
+  final WarehouseEmployee? employee;
+  final DateTime? startedAt;
   final String? from;
   final String? to;
 
@@ -138,7 +177,7 @@ class WarehouseTask {
   bool get isDone => status == 'DONE';
 
   String get statusLabel => switch (status) {
-    'OPEN' => 'Открыто',
+    'OPEN' => employee == null ? 'Открыто' : 'В работе',
     'DONE' => 'Выполнено',
     _ => status,
   };
@@ -151,6 +190,9 @@ class WarehouseOperation {
     required this.productName,
     required this.quantity,
     required this.completedAt,
+    this.employee,
+    this.productId,
+    this.taskId,
     this.from,
     this.to,
   });
@@ -159,6 +201,9 @@ class WarehouseOperation {
     id: data['id'] as String,
     type: OperationType.parse(data['type'] as String),
     productName: data['productName'] as String,
+    productId: data['productId'] as String?,
+    taskId: data['taskId'] as String?,
+    employee: WarehouseEmployee.fromJson(data),
     quantity: data['actualQty'] as int,
     completedAt: DateTime.parse(data['completedAt'] as String),
     from: data['from'] as String?,
@@ -168,6 +213,9 @@ class WarehouseOperation {
   final String id;
   final OperationType type;
   final String productName;
+  final String? productId;
+  final String? taskId;
+  final WarehouseEmployee? employee;
   final int quantity;
   final DateTime completedAt;
   final String? from;

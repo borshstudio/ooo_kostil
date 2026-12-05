@@ -739,6 +739,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
                       DataColumn(label: Text('Номер')),
                       DataColumn(label: Text('Операция')),
                       DataColumn(label: Text('Товар')),
+                      DataColumn(label: Text('Исполнитель')),
                       DataColumn(label: Text('Статус')),
                       DataColumn(label: Text('План'), numeric: true),
                     ],
@@ -752,6 +753,12 @@ class _OperatorScreenState extends State<OperatorScreen> {
                             DataCell(Text(task.id)),
                             DataCell(Text(task.type.label)),
                             DataCell(Text(task.productName)),
+                            DataCell(
+                              Text(
+                                task.employee?.label ??
+                                    (task.isOpen ? 'Не назначен' : 'Не указан'),
+                              ),
+                            ),
                             DataCell(Text(task.statusLabel)),
                             DataCell(Text('${task.plannedQuantity} шт.')),
                           ],
@@ -767,6 +774,10 @@ class _OperatorScreenState extends State<OperatorScreen> {
           _Panel(
             child: TaskDetails(
               task: selected,
+              completedAt: _operations
+                  .where((item) => item.taskId == selected.id)
+                  .firstOrNull
+                  ?.completedAt,
               demo: widget.isDemo && widget.api is DemoWarehouseApi
                   ? widget.api as DemoWarehouseApi
                   : null,

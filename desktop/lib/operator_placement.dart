@@ -30,7 +30,7 @@ Future<({PlacementAdvice plan, String basis})?> suggestOperatorPlacement(
       'Схема склада отличается от схемы организаторов.',
     );
   }
-  final tasks = (await api.tasks()).where((t) => t.isOpen).toList();
+  final tasks = await api.tasks(openOnly: true);
   final incoming = <String, int>{};
   for (final t in tasks) {
     if (t.to case final address?) {
@@ -46,7 +46,15 @@ Future<({PlacementAdvice plan, String basis})?> suggestOperatorPlacement(
     slots.addAll(
       await Future.wait(
         cells.skip(i).take(5).map((cell) async {
-          final items = await api.cellItems(cell.address);
+          final List<CellItem> items;
+          try {
+            items = cell.occupied ? await api.cellItems(cell.address) : [];
+          } on WarehouseApiException catch (error) {
+            throw WarehouseApiException(
+              'Не удалось сверить остатки в ячейке ${cell.address}. ${error.message}',
+              code: error.code,
+            );
+          }
           final total = items.fold(0, (n, item) => n + item.quantity);
           final stock = items
               .where((item) => item.productId == product.id)
@@ -72,24 +80,35 @@ Future<({PlacementAdvice plan, String basis})?> suggestOperatorPlacement(
         (address: task.from, quantity: task.plannedQuantity),
   ];
   var basis = 'Открытые отборы и перемещения: ${demand.length}.';
-  if (demand.isEmpty && uniqueName) {
+  if (demand.isEmpty) {
     final cutoff = DateTime.now().toUtc().subtract(const Duration(hours: 24));
-    final history =
-        (await api.operations())
-            .where(
-              (op) =>
-                  op.type == OperationType.pick &&
-                  op.productName == product.name &&
-                  op.completedAt.isAfter(cutoff),
-            )
-            .toList()
-          ..sort((a, b) => a.completedAt.compareTo(b.completedAt));
-    for (final op in history) {
-      demand.add((quantity: op.quantity, address: null));
+    List<WarehouseOperation>? operations;
+    try {
+      operations = await api.operations();
+    } on WarehouseApiException {
+      basis =
+          'Журнал недоступен. Подбор выполнен по остаткам и открытым заданиям.';
     }
-    basis = history.isEmpty
-        ? 'Открытых заданий и отборов за сутки нет.'
-        : 'Прогноз по последним 24 часам: ${history.length} отборов.';
+    if (operations != null) {
+      final history =
+          operations
+              .where(
+                (op) =>
+                    op.type == OperationType.pick &&
+                    (op.productId != null
+                        ? op.productId == product.id
+                        : uniqueName && op.productName == product.name) &&
+                    op.completedAt.isAfter(cutoff),
+              )
+              .toList()
+            ..sort((a, b) => a.completedAt.compareTo(b.completedAt));
+      for (final op in history) {
+        demand.add((quantity: op.quantity, address: null));
+      }
+      basis = history.isEmpty
+          ? 'Открытых заданий и отборов за сутки нет.'
+          : 'Прогноз по последним 24 часам: ${history.length} отборов.';
+    }
   }
   final plan = recommendPlacement(slots, quantity, demand, allowSplit: false);
   return plan == null ? null : (plan: plan, basis: basis);

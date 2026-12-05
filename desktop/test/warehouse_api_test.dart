@@ -9,6 +9,89 @@ import 'package:smart_warehouse_desktop/warehouse.dart';
 import 'package:smart_warehouse_desktop/warehouse_api.dart';
 
 void main() {
+  test(
+    'Штрихкод передаётся строкой, исполнитель читается из заданий и журнала',
+    () async {
+      final api = HttpWarehouseApi(
+        Uri.parse('https://warehouse.example/hs/wms'),
+        username: 'operator',
+        password: 'fixture-password',
+        client: MockClient((request) async {
+          const employee = {
+            'employeeId': 'worker-1',
+            'employeeLastName': 'Иванов',
+            'employeeFirstName': 'Алексей',
+          };
+          switch (request.url.pathSegments.last) {
+            case 'products':
+              expect(request.url.queryParameters.containsKey('query'), false);
+              final code = request.url.queryParameters['barcode'];
+              if (code != '00015') {
+                return http.Response('{"code":"UNKNOWN_CODE"}', 404);
+              }
+              return http.Response(
+                '[{"id":"p1","name":"Товар","barcode":"00015"}]',
+                200,
+                headers: {'content-type': 'application/json; charset=utf-8'},
+              );
+            case 'tasks':
+              expect(request.url.queryParameters, isEmpty);
+              final task = {
+                'id': 't1',
+                'type': 'PICK',
+                'status': 'OPEN',
+                'productId': 'p1',
+                'productName': 'Товар',
+                'plannedQty': 5,
+                'from': 'A-1-2',
+              };
+              return http.Response(
+                jsonEncode([
+                  {...task, ...employee, 'startedAt': '2026-12-04T16:57:35Z'},
+                  {...task, 'id': 't2'},
+                ]),
+                200,
+                headers: {'content-type': 'application/json; charset=utf-8'},
+              );
+            case 'operations':
+              return http.Response(
+                jsonEncode([
+                  {
+                    'id': 'o1',
+                    'taskId': 't1',
+                    'type': 'PICK',
+                    'productId': 'p1',
+                    'productName': 'Товар',
+                    'actualQty': 3,
+                    'completedAt': '2026-12-04T17:00:00Z',
+                    ...employee,
+                  },
+                ]),
+                200,
+                headers: {'content-type': 'application/json; charset=utf-8'},
+              );
+          }
+          fail('Непредвиденный запрос ${request.url}');
+        }),
+      );
+      addTearDown(api.close);
+
+      expect((await api.productByBarcode(' 00015 '))?.barcode, '00015');
+      expect(await api.productByBarcode('15'), isNull);
+      final tasks = await api.tasks();
+      expect(tasks.first.employee?.label, 'Иванов Алексей');
+      expect(tasks.first.statusLabel, 'В работе');
+      expect(tasks.first.startedAt, DateTime.utc(2026, 12, 4, 16, 57, 35));
+      expect(tasks.last.employee, isNull);
+      expect(tasks.last.statusLabel, 'Открыто');
+      expect(tasks.last.startedAt, isNull);
+      final operation = (await api.operations()).single;
+      expect(operation.productId, 'p1');
+      expect(operation.employee?.id, 'worker-1');
+      expect(operation.taskId, 't1');
+    },
+  );
+
   test('Оператор проверяет свежий остаток источника до POST задания', () async {
     final requests = <String>[];
     var available = 4;
