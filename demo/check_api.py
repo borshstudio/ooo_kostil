@@ -160,15 +160,21 @@ def warehouse_checks(api, fixture):
     scenario = fixture["scenario"]
     control_sku = scenario["productSku"]
     old_code = "OLD-WMS-CONTROL"
-    seed_fixture = dict(fixture, products=[dict(item, code=old_code) if item["sku"] == control_sku else item
+    by_sku = {row["sku"]: row for row in fixture["products"]}
+    item = by_sku[control_sku]
+    category = item.get("category") or "Упаковка"
+    seed_fixture = dict(fixture, products=[dict(item, code=old_code, category=category) if item["sku"] == control_sku else item
                                           for item in fixture["products"]])
     seeded = api.call("ADMIN", "/admin/seed", body=seed_fixture)
     check(api.call("ADMIN", "/admin/seed", body=seed_fixture) == seeded, "Повтор загрузки изменил результат")
     check(seeded["cells"] == len(fixture["cells"]), "Неверное количество загруженных ячеек")
-    catalog = {row["name"]: row["id"] for row in api.call("OPERATOR", "/products")}
-    by_sku = {row["sku"]: row for row in fixture["products"]}
+    products = {row["name"]: row for row in api.call("OPERATOR", "/products")}
+    check(all(products[row["name"]]["category"] == row.get("category") for row in seed_fixture["products"]),
+          "Категории в каталоге не совпали с загруженными")
+    catalog = {name: row["id"] for name, row in products.items()}
+    found = api.call("OPERATOR", f"/products?query={quote(item['name'])}")
+    check(products[item["name"]] in found, "Поиск по названию не вернул товар с категорией")
     first, second = scenario["fromAddress"], scenario["toAddress"]
-    item = by_sku[scenario["productSku"]]
     product, code = catalog[item["name"]], item["code"]
     wrong_code = by_sku[scenario["otherProductSku"]]["code"]
     create = {"type": "PUTAWAY", "productId": product, "plannedQty": 10, "from": None, "to": first}
@@ -214,7 +220,7 @@ def warehouse_checks(api, fixture):
     else:
         confirm(api, movement, 4)
     check(snapshot(api, first, second, product) == (6, 4, 2), "Перемещение должно обновить обе ячейки")
-    check_barcode_repair(api, control_sku, product, item["name"], old_code, code, wrong_code)
+    check_barcode_repair(api, control_sku, product, item["name"], category, old_code, code, wrong_code)
     check(snapshot(api, first, second, product) == (6, 4, 2), "Обновление штрихкода изменило остатки или журнал")
     picking = task(api, "PICK", product, 3, source=second)
     scan_path = f"/tasks/{picking['id']}/scan"
@@ -278,7 +284,7 @@ def warehouse_checks(api, fixture):
     print("Проверены параллельный отбор и одновременный повтор")
 
 
-def check_barcode_repair(api, sku, product, name, old_code, code, other_code):
+def check_barcode_repair(api, sku, product, name, category, old_code, code, other_code):
     path = "/admin/barcodes"
     payload = {"products": [{"sku": sku, "code": code}]}
     api.call("WORKER", path, body=payload, status=403, error="FORBIDDEN")
@@ -289,14 +295,16 @@ def check_barcode_repair(api, sku, product, name, old_code, code, other_code):
              status=404, error="PRODUCT_NOT_FOUND")
     api.call("WORKER", f"/products?barcode={quote(code)}", status=404, error="UNKNOWN_CODE")
     old_result = api.call("WORKER", f"/products?barcode={quote(old_code)}")
-    check(old_result == [{"id": product, "name": name, "barcode": old_code}], "Ошибка обновления не откатила код")
+    check(old_result == [{"id": product, "name": name, "barcode": old_code, "category": category}],
+          "Поиск по старой этикетке не вернул товар с категорией")
     check(api.call("ADMIN", path, body=payload) == {"updated": 1, "unchanged": 0}, "Код этикетки не сохранён")
     check(api.call("ADMIN", path, body=payload) == {"updated": 0, "unchanged": 1}, "Повтор обновления изменил товар")
     api.call("WORKER", f"/products?barcode={quote(old_code)}", status=404, error="UNKNOWN_CODE")
     api.call("WORKER", f"/products?query=example&barcode={quote(code)}", status=400, error="INVALID_QUERY")
     spaced_code = quote(f" {code} ")
     result = api.call("WORKER", f"/products?barcode={spaced_code}")
-    check(result == [{"id": product, "name": name, "barcode": code}], "Код готовой этикетки не нашёл прежний товар")
+    check(result == [{"id": product, "name": name, "barcode": code, "category": category}],
+          "Поиск по готовой этикетке не вернул прежний товар с категорией")
     print("Проверены поиск по этикетке, замена старого штрихкода, откат, права и повтор запроса")
 
 

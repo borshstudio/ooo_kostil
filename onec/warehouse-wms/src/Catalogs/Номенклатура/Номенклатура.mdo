@@ -100,4 +100,22 @@
       </stringQualifiers>
     </type>
   </attributes>
+  <attributes uuid="480ecb30-10c6-496a-8ed3-134a80e7f5e2">
+    <name>Категория</name>
+    <synonym>
+      <key>ru</key>
+      <value>Категория товара</value>
+    </synonym>
+    <type>
+      <types>String</types>
+      <stringQualifiers>
+        <length>120</length>
+      </stringQualifiers>
+    </type>
+    <minValue xsi:type="core:UndefinedValue"/>
+    <maxValue xsi:type="core:UndefinedValue"/>
+    <fillValue xsi:type="core:StringValue"/>
+    <fullTextSearch>Use</fullTextSearch>
+    <dataHistory>Use</dataHistory>
+  </attributes>
 </mdclass:Catalog>

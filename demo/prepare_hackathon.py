@@ -78,7 +78,7 @@ def prepare(dataset, other_product_sku):
         sku, name = row["sku"], row["product_name"]
         if names[name.casefold()] > 1:
             name = f"{name} ({sku})"
-        catalog.append({"sku": sku, "name": name, "code": label_codes[sku]})
+        catalog.append({"sku": sku, "name": name, "code": label_codes[sku], "category": row.get("category") or None})
 
     cells = []
     for row in locations:
