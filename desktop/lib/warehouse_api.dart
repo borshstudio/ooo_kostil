@@ -31,6 +31,47 @@ class TaskSubmissionUncertain extends WarehouseApiException {
       );
 }
 
+/// Checks current stock before sending a Windows operator's pick or move plan.
+Future<WarehouseTask> createCheckedOperatorTask(
+  WarehouseApi api,
+  TaskDraft draft,
+) async {
+  if (draft.type.requiresFrom) {
+    final source = draft.from;
+    if (source == null || source.isEmpty) {
+      throw const WarehouseApiException(
+        'Выберите ячейку, в которой есть товар.',
+        code: 'SOURCE_NO_STOCK',
+      );
+    }
+    final List<StockPosition> stock;
+    try {
+      stock = await api.stock(draft.productId);
+    } on WarehouseApiException catch (error) {
+      throw WarehouseApiException(
+        'Не удалось проверить остаток в ячейке $source. ${error.message}',
+        code: 'SOURCE_STOCK_UNAVAILABLE',
+      );
+    }
+    final available = stock
+        .where((position) => position.address == source)
+        .fold(0, (total, position) => total + position.quantity);
+    if (available <= 0) {
+      throw WarehouseApiException(
+        'В ячейке $source больше нет доступного остатка этого товара.',
+        code: 'SOURCE_NO_STOCK',
+      );
+    }
+    if (draft.quantity > available) {
+      throw WarehouseApiException(
+        'В ячейке $source доступно $available шт. Уменьшите количество.',
+        code: 'SOURCE_INSUFFICIENT_STOCK',
+      );
+    }
+  }
+  return api.createTask(draft);
+}
+
 class HttpWarehouseApi implements WarehouseApi {
   factory HttpWarehouseApi(
     Uri baseUrl, {

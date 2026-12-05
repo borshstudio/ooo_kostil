@@ -4,6 +4,7 @@ const _numbers = {
   'ноль': 0,
   'один': 1,
   'одна': 1,
+  'одну': 1,
   'одно': 1,
   'два': 2,
   'две': 2,
@@ -48,6 +49,13 @@ List<String> _words(String value) =>
     _word.allMatches(_normalize(value)).map((m) => m[0]!).toList();
 
 String _stem(String word) {
+  const genitivePlural = {
+    'коробок': 'коробк',
+    'упаковок': 'упаковк',
+    'этикеток': 'этикетк',
+    'крышек': 'крышк',
+  };
+  if (genitivePlural[word] case final stem?) return stem;
   // Common case endings in catalog names, plus «клавиатур» and «мышей».
   final stem = word.replaceFirst(
     RegExp(

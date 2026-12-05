@@ -1,0 +1,446 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_windows/webview_windows.dart';
+
+import 'operator_placement.dart';
+import 'voice_task.dart';
+import 'warehouse.dart';
+import 'warehouse_api.dart';
+import 'windows_clipboard_history.dart';
+
+/// Sends scroll deltas and their WebView-local target to the browser bridge.
+class PrototypeScrollInput extends StatelessWidget {
+  const PrototypeScrollInput({
+    super.key,
+    required this.onScroll,
+    required this.child,
+  });
+
+  final void Function(Offset position, double deltaY) onScroll;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.translucent,
+    onPointerSignal: (event) {
+      if (event is PointerScrollEvent &&
+          event.scrollDelta.dy != 0 &&
+          !HardwareKeyboard.instance.isControlPressed) {
+        onScroll(event.localPosition, event.scrollDelta.dy);
+      }
+    },
+    onPointerPanZoomUpdate: (event) {
+      final deltaY = event.localPanDelta.dy;
+      if (deltaY != 0) onScroll(event.localPosition, -deltaY);
+    },
+    child: child,
+  );
+}
+
+class WarehousePrototype extends StatefulWidget {
+  const WarehousePrototype({
+    super.key,
+    required this.useMock,
+    required this.initialUrl,
+  });
+
+  final bool useMock;
+  final String initialUrl;
+
+  @override
+  State<WarehousePrototype> createState() => _WarehousePrototypeState();
+}
+
+class _WarehousePrototypeState extends State<WarehousePrototype> {
+  final _windowsView = Platform.isWindows ? WebviewController() : null;
+  WebViewController? _macView;
+  StreamSubscription<dynamic>? _messages;
+  HttpWarehouseApi? _api;
+  bool _ready = false;
+  bool _failed = false;
+  void _paste() => unawaited(_pasteIntoField());
+
+  @override
+  void initState() {
+    super.initState();
+    if (_windowsView != null) {
+      WindowsClipboardHistory.instance.pasteInWebView = _paste;
+    }
+    unawaited(_load());
+  }
+
+  Future<void> _pasteIntoField() async {
+    if (!_ready || ModalRoute.of(context)?.isCurrent != true) return;
+    try {
+      final editable = await _windowsView!.executeScript('canPasteIntoField()');
+      if (editable != true || !mounted) return;
+      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+      if (text == null || !mounted) return;
+      await _windowsView.executeScript('pasteIntoField(${_scriptJson(text)})');
+    } on PlatformException {
+      // The WebView can close while the clipboard operation is in flight.
+    }
+  }
+
+  Future<void> _scroll(Offset position, double deltaY) async {
+    if (!_ready || ModalRoute.of(context)?.isCurrent != true) return;
+    try {
+      final args = _scriptJson([position.dx, position.dy, deltaY]);
+      await _windowsView!.executeScript('window.scrollPrototype?.(...$args)');
+    } on PlatformException {
+      // The window can close before the event reaches WebView2.
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      final template = await rootBundle.loadString(
+        'assets/prototype/index.html',
+      );
+      final adapter = await rootBundle.loadString('assets/prototype/live.js');
+      final choices = await rootBundle.loadString(
+        'assets/prototype/choices.js',
+      );
+      final dashboard = await rootBundle.loadString(
+        'assets/prototype/dashboard.js',
+      );
+      final styles = await rootBundle.loadString(
+        'packages/ui_kit/warehouse.css',
+      );
+      final font = await rootBundle.load('assets/fonts/Inter.ttf');
+      final inter = base64Encode(
+        font.buffer.asUint8List(font.offsetInBytes, font.lengthInBytes),
+      );
+      if (!mounted) return;
+      final isMacOS = Platform.isMacOS;
+      final transport = isMacOS
+          ? 'const sendWarehouseRequest = payload => WarehouseBridge.postMessage(JSON.stringify(payload));'
+          : '''
+const sendWarehouseRequest = payload => window.chrome.webview.postMessage(payload);
+window.chrome.webview.addEventListener('message', event => window.receiveWarehouseResponse(event.data));
+''';
+      final html = template
+          .replaceFirst('/* WAREHOUSE_STYLES */', styles)
+          .replaceFirst('/* LOCAL_FONT */', '''
+@font-face {
+  font-family: Inter;
+  src: url(data:font/ttf;base64,$inter) format('truetype');
+  font-weight: 400 700;
+  font-display: swap;
+}
+''')
+          .replaceFirst('/* MODE */ false', widget.useMock.toString())
+          .replaceFirst('/* CHOICES */', choices)
+          .replaceFirst('/* DASHBOARD_ADAPTER */', dashboard)
+          .replaceFirst(
+            '/* LIVE_ADAPTER */',
+            widget.useMock
+                ? ''
+                : '''
+const initialServiceUrl = ${_scriptJson(widget.initialUrl)};
+const isMacOS = $isMacOS;
+$transport
+$adapter
+''',
+          );
+      final windowsView = _windowsView;
+      if (windowsView != null) {
+        await windowsView.initialize();
+        if (!mounted) return;
+        await windowsView.setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
+        if (!mounted) return;
+        _messages = windowsView.webMessage.listen(_handleMessage);
+        await windowsView.loadStringContent(html);
+      } else {
+        await _loadMacView(html);
+      }
+      if (mounted) setState(() => _ready = true);
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  Future<void> _loadMacView(String html) async {
+    final controller = WebViewController();
+    await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+    await controller.setNavigationDelegate(
+      NavigationDelegate(
+        onNavigationRequest: (request) => request.url == 'about:blank'
+            ? NavigationDecision.navigate
+            : NavigationDecision.prevent,
+      ),
+    );
+    if (!widget.useMock) {
+      await controller.addJavaScriptChannel(
+        'WarehouseBridge',
+        onMessageReceived: (message) {
+          try {
+            unawaited(_handleMessage(jsonDecode(message.message)));
+          } on FormatException {
+            // Only JSON requests from the bundled interface are accepted.
+          }
+        },
+      );
+    }
+    if (!mounted) return;
+    _macView = controller;
+    await controller.loadHtmlString(html);
+  }
+
+  String _scriptJson(Object? value) =>
+      jsonEncode(value).replaceAll('<', r'\u003c');
+
+  Future<void> _handleMessage(dynamic raw) async {
+    if (widget.useMock || raw is! Map || raw['id'] is! int) return;
+    final id = raw['id'] as int;
+    final Map<dynamic, dynamic> data = raw;
+    Object? result;
+    String? error;
+    String? errorCode;
+    var uncertain = false;
+    try {
+      result = await _dispatch(data);
+    } on WarehouseApiException catch (exception) {
+      error = exception.message;
+      errorCode = exception.code;
+      uncertain = exception is TaskSubmissionUncertain;
+    } catch (_) {
+      error = 'Не удалось выполнить действие.';
+    }
+    if (!mounted) return;
+    try {
+      final response = _scriptJson({
+        'id': id,
+        if (error == null) 'result': result else 'error': error,
+        'code': ?errorCode,
+        if (uncertain) 'uncertain': true,
+      });
+      final windowsView = _windowsView;
+      if (windowsView != null) {
+        await windowsView.postWebMessage(response);
+      } else {
+        await _macView?.runJavaScript(
+          'window.receiveWarehouseResponse($response)',
+        );
+      }
+    } on PlatformException {
+      // The window can close while the response is being delivered.
+    }
+  }
+
+  Future<Object?> _dispatch(Map<dynamic, dynamic> data) async {
+    switch (data['action']) {
+      case 'connect':
+        final url = HttpWarehouseApi.parseBaseUrl(data['url'] as String);
+        final username = (data['username'] as String).trim();
+        final password = data['password'] as String;
+        if (url == null) {
+          throw const WarehouseApiException(
+            'Укажите HTTPS-адрес, оканчивающийся на /hs/wms.',
+          );
+        }
+        if (username.isEmpty || username.contains(':') || password.isEmpty) {
+          throw const WarehouseApiException('Укажите логин и пароль 1С.');
+        }
+        final candidate = HttpWarehouseApi(
+          url,
+          username: username,
+          password: password,
+        );
+        try {
+          final cells = await candidate.cells();
+          if (!mounted) {
+            candidate.close();
+            return null;
+          }
+          _api?.close();
+          _api = candidate;
+          return _cellsJson(cells);
+        } catch (_) {
+          candidate.close();
+          rethrow;
+        }
+      case 'disconnect':
+        _api?.close();
+        _api = null;
+        return null;
+      case 'copyTaskId':
+        final taskId = data['taskId'] as String;
+        await Clipboard.setData(ClipboardData(text: taskId));
+        return null;
+    }
+    final api = _api;
+    if (api == null) throw const WarehouseApiException('Войдите в 1С.');
+    switch (data['action']) {
+      case 'cells':
+        return _cellsJson(await api.cells());
+      case 'cell':
+        return [
+          for (final item in await api.cellItems(data['address'] as String))
+            {
+              'productId': item.productId,
+              'name': item.productName,
+              'quantity': item.quantity,
+            },
+        ];
+      case 'products':
+        return [
+          for (final product in await api.products(data['query'] as String))
+            {'id': product.id, 'name': product.name},
+        ];
+      case 'stock':
+        return [
+          for (final location in await api.stock(data['productId'] as String))
+            {'address': location.address, 'quantity': location.quantity},
+        ];
+      case 'tasks':
+        return (await api.tasks()).map(_taskJson).toList();
+      case 'operations':
+        return [
+          for (final operation in await api.operations())
+            {
+              'type': operation.type.label,
+              'product': operation.productName,
+              'quantity': operation.quantity,
+              'from': operation.from,
+              'to': operation.to,
+              'completedAt': operation.completedAt.toIso8601String(),
+            },
+        ];
+      case 'voiceTask':
+        final (products, cells) = await (api.products(''), api.cells()).wait;
+        try {
+          final task = parseVoiceTask(data['text'] as String, products, cells);
+          return {
+            'type': task.type.code,
+            'productId': task.productId,
+            'quantity': task.quantity,
+            'from': task.from,
+            'to': task.to,
+          };
+        } on FormatException catch (error) {
+          throw WarehouseApiException(error.message);
+        }
+      case 'placement':
+        final quantity = _quantity(data);
+        final products = await api.products('');
+        final product = products
+            .where((product) => product.id == data['productId'])
+            .firstOrNull;
+        if (product == null) {
+          throw const WarehouseApiException('Выберите товар из каталога.');
+        }
+        final advice = await suggestOperatorPlacement(
+          api,
+          product,
+          quantity,
+          uniqueName:
+              products.where((item) => item.name == product.name).length == 1,
+        );
+        if (advice == null) return null;
+        return {
+          'address': advice.plan.moves.single.address,
+          'reason': advice.plan.comparison,
+          'basis': advice.basis,
+          'visits': advice.plan.visits,
+          'missed': advice.plan.missed,
+        };
+      case 'createTask':
+        final task = await createCheckedOperatorTask(
+          api,
+          TaskDraft(
+            type: OperationType.parse(data['type'] as String),
+            productId: data['productId'] as String,
+            quantity: _quantity(data),
+            from: data['from'] as String?,
+            to: data['to'] as String?,
+          ),
+        );
+        return _taskJson(task);
+      default:
+        throw const WarehouseApiException('Действие недоступно.');
+    }
+  }
+
+  int _quantity(Map<dynamic, dynamic> data) {
+    final quantity = data['quantity'];
+    if (quantity is! int || quantity < 1 || quantity > maxPlannedQuantity) {
+      throw const WarehouseApiException(
+        'Введите целое число от 1 до 999 999 999.',
+      );
+    }
+    return quantity;
+  }
+
+  List<Json> _cellsJson(List<WarehouseCell> cells) => [
+    for (final cell in cells)
+      {
+        'address': cell.address,
+        'zone': cell.zone,
+        'row': cell.row,
+        'column': cell.column,
+        'occupied': cell.occupied,
+      },
+  ];
+
+  Json _taskJson(WarehouseTask task) => {
+    'id': task.id,
+    'type': task.type.label,
+    'product': task.productName,
+    'qty': task.plannedQuantity,
+    'actual': task.actualQuantity,
+    'from': task.from,
+    'to': task.to,
+    'status': task.isDone ? 'done' : 'active',
+  };
+
+  @override
+  void dispose() {
+    if (WindowsClipboardHistory.instance.pasteInWebView == _paste) {
+      WindowsClipboardHistory.instance.pasteInWebView = null;
+    }
+    unawaited(_messages?.cancel());
+    _api?.close();
+    unawaited(_windowsView?.dispose());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: _failed
+        ? Center(
+            child: Text(
+              Platform.isWindows
+                  ? 'Не удалось открыть интерфейс. Проверьте установленный Microsoft Edge WebView2.'
+                  : 'Не удалось открыть интерфейс склада.',
+            ),
+          )
+        : _ready
+        ? Column(
+            children: [
+              if (widget.useMock)
+                MaterialBanner(
+                  backgroundColor: Theme.of(context).colorScheme.errorContainer,
+                  content: const Text('Тестовые данные, не 1С'),
+                  actions: const [SizedBox.shrink()],
+                ),
+              Expanded(
+                child: _windowsView != null
+                    ? PrototypeScrollInput(
+                        onScroll: (position, deltaY) =>
+                            unawaited(_scroll(position, deltaY)),
+                        child: Webview(_windowsView),
+                      )
+                    : WebViewWidget(controller: _macView!),
+              ),
+            ],
+          )
+        : const Center(child: CircularProgressIndicator()),
+  );
+}

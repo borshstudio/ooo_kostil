@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>УмныйСклад</title>
+<style>
+/* LOCAL_FONT */
+/* WAREHOUSE_STYLES */
+</style>
+</head>
+<body>
+
+<main id="world"><div id="frames"></div></main>
+<div id="toast" role="status"></div>
+
+<script>
+/* ================= ИКОНКИ ================= */
+const ICONS={
+  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  wh:'<path d="M3 21V9l9-6 9 6v12"/><path d="M7 21v-8h10v8"/><path d="M7 17h10"/>',
+  cart:'<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.4a1 1 0 0 0 1 .8h8.8a1 1 0 0 0 1-.8L20 7H6"/>',
+  doc:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/>',
+  out:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  x:'<path d="M18 6L6 18M6 6l12 12"/>',
+  arrow:'<path d="M5 12h14M13 6l6 6-6 6"/>',
+  back:'<path d="M19 12H5M11 18l-6-6 6-6"/>',
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  check:'<path d="M5 12l5 5L20 7"/>'
+};
+const ic=n=>`<svg class="ic" viewBox="0 0 24 24">${ICONS[n]}</svg>`;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=iso=>iso?iso.split('-').reverse().join('.'):'—';
+const money=n=>new Intl.NumberFormat('ru-RU').format(Math.round(n))+' ₽';
+
+/* ================= ДАННЫЕ ================= */
+function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const ITEMS=['Паллеты EUR','Кофе зерновой 1 кг','Стрейч-плёнка','Картонные коробки','Аккумуляторы AA','Смартфоны Q9','Бытовая химия','Упаковочная лента','Принтеры A4','Наушники BT','Футболки хлопок','Кабели USB-C'];
+const WH_SPEC=[
+  {name:'Центральный склад',addr:'Москва, Складской пр-д, 12',seed:11,spec:[['A','Бестселлеры',2,8,2],['Q','Холодная зона',1,2,4],['B','Готово к отправке',1,4,2],['C','Архив',1,4,2],['D','Готово к отправке',1,4,2],['E','Хрупкие товары',1,4,2],['F','Бестселлеры',2,8,1],['G','Приёмка',1,2,3]]},
+  {name:'Северный склад',addr:'Санкт-Петербург, ул. Логистическая, 5',seed:23,spec:[['H','Электроника',2,8,2],['J','Возвраты',1,4,2],['K','Готово к отправке',1,4,2],['L','Крупногабарит',2,6,2],['M','Архив',1,4,2],['N','Приёмка',1,2,3],['P','Бестселлеры',2,8,1]]},
+  {name:'Южный терминал',addr:'Краснодар, Тихорецкое ш., 40',seed:37,spec:[['R','Бакалея',1,4,3],['S','Бестселлеры',2,8,2],['T','Хим. зона',1,4,2],['U','Готово к отправке',1,4,2],['V','Архив',1,4,2],['W','Приёмка',1,4,2],['X','Паллетная зона',2,8,1]]}
+];
+function buildWH(){
+  return WH_SPEC.map(w=>{
+    const r=rng(w.seed);
+    const sectors=w.spec.map(([code,title,span,cols,rows])=>{
+      const cells=[];
+      for(let i=0;i<cols*rows;i++){
+        const p=r();const cap=[40,50,60,100][Math.floor(r()*4)];
+        let qty=p<.14?0:p<.42?Math.round(cap*(.2+r()*.5)):Math.round(cap*(.85+r()*.15));
+        cells.push({code:code+(i+1),item:ITEMS[Math.floor(r()*ITEMS.length)],qty,cap});
+      }
+      return {code,title,span,cols,rows,cells};
+    });
+    let tot=0,occ=0,q=0,c=0;
+    sectors.forEach(s=>s.cells.forEach(x=>{tot++;if(x.qty>0)occ++;q+=x.qty;c+=x.cap}));
+    return {name:w.name,addr:w.addr,seed:w.seed,sectors,total:tot,occupied:occ,fill:Math.round(q/c*100)};
+  });
+}
+const useMock=/* MODE */ false;
+const WHD=useMock?buildWH():[{name:'Склад',addr:'',sectors:[],total:0,occupied:0,fill:0}];
+const WH_NAMES=WHD.map(w=>w.name);
+
+function initData(){if(!useMock)return {orders:[],forms:[]};return{
+  orders:[
+    {id:1046,client:'ООО «Вектор»',product:'Кабели USB-C',qty:300,warehouse:WH_NAMES[1],due:'2026-03-16',comment:'Упаковка по 50 шт.',status:'active'},
+    {id:1045,client:'«ГринМаркет»',product:'Бытовая химия',qty:64,warehouse:WH_NAMES[2],due:'2026-03-15',comment:'',status:'active'},
+    {id:1044,client:'«ТехноМир»',product:'Смартфоны Q9',qty:15,warehouse:WH_NAMES[0],due:'2026-03-14',comment:'Хрупкий груз',status:'active'},
+    {id:1043,client:'ИП Соколов',product:'Кофе зерновой 1 кг',qty:120,warehouse:WH_NAMES[1],due:'2026-03-13',comment:'',status:'active'},
+    {id:1042,client:'ООО «Альфа Трейд»',product:'Паллеты EUR 800×1200',qty:40,warehouse:WH_NAMES[0],due:'2026-03-12',comment:'Погрузка до 12:00',status:'active'},
+    {id:1039,client:'«СтройДом»',product:'Стрейч-плёнка',qty:90,warehouse:WH_NAMES[0],due:'2026-03-05',comment:'',status:'done'},
+    {id:1037,client:'«Ромашка»',product:'Картонные коробки',qty:500,warehouse:WH_NAMES[2],due:'2026-03-04',comment:'Клиент отказался',status:'cancel'}
+  ],
+  forms:[
+    {id:'ЗК-0023',product:'Аккумуляторы AA',qty:1000,warehouse:WH_NAMES[2],delivery:'10 дней',price:55,status:'Подтверждена'},
+    {id:'ЗК-0022',product:'Стрейч-плёнка',qty:200,warehouse:WH_NAMES[1],delivery:'5 дней',price:310,status:'Черновик'},
+    {id:'ЗК-0021',product:'Кофе зерновой 1 кг',qty:500,warehouse:WH_NAMES[0],delivery:'7 дней',price:640,status:'Отправлена'}
+  ]
+}}
+let D=initData();
+const S={active:1,wh:0,selS:null,selC:null,ordTab:'active',selOrder:null,nextOrder:1047,nextForm:24,user:'Кладовщик'};
+
+/* ================= ПОСТРОЕНИЕ ЭКРАНОВ ================= */
+const NAV=[[3,'grid','Дашборд','dashboard'],[useMock?4:7,'wh',useMock?'Склады':'Склад','wh'],[5,'cart',useMock?'Заказы':'Задания','ord'],[6,'doc','Закупка','buy'],
+  ...(!useMock ? [[10,'grid','Инструменты','tools']] : [])];
+const brandMark = `<svg class="brand-mark" viewBox="175 72 472 377" aria-hidden="true" focusable="false">
+  <g class="brand-base">
+    <path d="M237 155 L263 115 H334 L292 421 H258 L294 155 Z M185 220 L209 177 H277 L243 421 H209 L236 220 Z"/>
+    <path d="M326 177 A176 176 0 0 1 535 87 L499 182 A79 79 0 0 0 404 220 Z"/>
+    <path d="M398 239 A78 78 0 0 0 528 302 L573 314 A126 126 0 0 1 391 350 A126 126 0 0 1 374 226 Z"/>
+    <path d="M417 371 Q434 380 451 381 L449 428 Q419 425 393 410 Z"/>
+  </g>
+  <g class="brand-accent">
+    <path d="M557 106 A176 176 0 0 1 636 190 L520 241 L504 225 Z"/>
+    <path d="M347 209 L374 226 A126 126 0 0 0 400 353 L380 383 A176 176 0 0 1 347 209 Z"/>
+    <path d="M583 317 L637 331 A176 176 0 0 1 460 439 L462 381 A126 126 0 0 0 583 317 Z"/>
+  </g>
+</svg>`;
+function shell(on,inner){
+  return `<div class="shell"><aside class="side"><div class="brand">${brandMark}<span class="brand-name">УмныйСклад</span></div>
+    ${NAV.map(([n,i,l,k])=>`<button type="button" class="nav ${k===on?'on':''}" data-nav="${n}" ${k===on?'aria-current="page"':''}>${ic(i)}<span>${l}</span></button>`).join('')}
+    <div class="others"><button type="button" class="nav" data-nav="1">${ic('out')}<span>Выход</span></button></div>
+  </aside><section class="content">${inner}</section></div>`;
+}
+const whOpts=sel=>WH_NAMES.map(n=>`<option ${n===sel?'selected':''}>${n}</option>`).join('');
+
+const TPL={
+1:()=>`<div class="auth-bg"><div class="auth-card">
+  <input class="inp" id="login" placeholder="Логин" autocomplete="off" aria-label="Логин">
+  <input class="inp" id="pass" type="password" placeholder="Пароль" autocomplete="off" aria-label="Пароль">
+  <button class="btn big" data-act="login">Войти</button></div></div>`,
+3:()=>shell('dashboard',`<div class="head"><div><h2>Дашборд склада</h2><p id="dashboard-status" aria-live="polite"></p></div>
+  <div class="tabs"><button class="btn ghost" data-act="refresh-live">Обновить</button><button class="btn" data-act="ord-add">${ic('plus')}Новое задание</button></div></div>
+  <div class="dashnotice" id="dashboard-error" role="status"></div>
+  <div class="scroll"><div class="stats" id="dashboard-stats"></div>
+  <div class="dashboard">
+    <article class="pcard"><h3>Занятость ячеек</h3><div id="dashboard-zones"></div></article>
+    <article class="pcard"><h3>Открытые задания по операциям</h3><div id="dashboard-queue"></div></article>
+    <article class="pcard wide">
+      <div class="dashctl"><h3>Журнал операций</h3><select class="inp" id="dashboard-period" aria-label="Период журнала"><option value="1">За 24 часа</option><option value="7">За 7 дней</option><option value="0">За всё время</option></select></div>
+      <div id="dashboard-activity"></div><div class="dashrecords" id="dashboard-operations"></div>
+    </article>
+  </div></div>`),
+4:()=>shell('wh',`<div class="head"><div><h2>Выбор склада</h2><p>Выберите склад, чтобы открыть карту секторов и ячеек</p></div></div>
+  <div class="whcards">${WHD.map((w,i)=>{
+    const r=rng(w.seed+5);let mini='';for(let k=0;k<48;k++){const v=r();mini+=`<i class="${v<w.fill/100*.9?'on':''} ${v<.05?'hi':''}"></i>`}
+    return `<div class="whcard" data-act="pick-wh" data-i="${i}">
+      <div class="mini">${mini}</div><h4>${w.name}</h4><div class="addr">${w.addr}</div>
+      <div class="pbar"><i style="width:${w.fill}%"></i></div>
+      <div class="whmeta"><span>Ячеек: <b>${w.total}</b></span><span>Заполнено: <b>${w.fill}%</b></span></div>
+      <button class="btn" style="margin-top:4px">Открыть карту ${ic('arrow')}</button></div>`}).join('')}</div>`),
+5:()=>shell('ord',`<div class="head"><div><h2>${useMock ? 'Заказы' : 'Задания'}</h2><p id="ordSub"></p></div>
+  <button class="btn" data-act="ord-add">${ic('plus')}${useMock ? 'Добавить заказ' : 'Новое задание'}</button></div>
+  <div class="tabs" id="ordTabs" style="margin-bottom:14px"></div>
+  <div class="thead"><span>№</span><span>Клиент</span><span>Товар</span><span>Кол.</span><span>Склад</span><span>Срок</span><span>Статус</span></div>
+  <div class="scroll" id="ordList" style="flex:1"></div>
+  <div class="modal-wrap" id="ordModal"></div>`),
+6:()=>shell('buy',`<div class="head"><div><h2>Формы для закупки</h2><p>Существующие формы закупки товаров</p></div>
+  <button class="btn" data-act="form-new">${ic('plus')}Создать форму</button></div>
+  <div class="scroll" id="formList" style="flex:1"></div>`),
+7:()=>shell('wh',`<div class="head"><div>${useMock ? `<button type="button" class="backlink" data-act="map-back">${ic('back')}Выбор склада</button>` : ''}<h2 id="mapTitle">Склад</h2></div><div class="tabs" id="mapTabs"></div></div>
+  <div class="stats" id="mapStats"></div>
+  <div class="maphead"><span id="mapSub" role="status"></span><div class="legend" aria-label="Обозначения на карте">
+    <span><i class="legend-empty"></i>Свободно</span><span><i class="legend-occupied"></i>Занято</span>
+    <span><i class="legend-selected"></i>Выбрана ячейка</span><span><i class="legend-match"></i>Есть товар</span></div></div>
+  <div class="maparea scroll"><div class="map" id="mapArea"></div></div>
+  <div class="cellinfo" id="cellInfo"></div>`),
+8:()=>shell('ord',`<div class="head"><div><button type="button" class="backlink" data-act="ord-back">${ic('back')}К заказам</button><h2>Новый заказ</h2></div></div>
+  <div class="formcard"><div class="grid2">
+    <div><label class="fl">Клиент</label><input class="inp" id="no-client" placeholder="Название компании"></div>
+    <div><label class="fl">Товар</label><input class="inp" id="no-product" placeholder="Наименование товара"></div>
+    <div><label class="fl">Количество</label><input class="inp" id="no-qty" type="number" min="1" placeholder="0"></div>
+    <div><label class="fl">Склад</label><select class="inp" id="no-wh">${whOpts()}</select></div>
+    <div class="full"><label class="fl">Срок выполнения</label><input class="inp" id="no-due" type="date"></div>
+    <div class="full"><label class="fl">Комментарий</label><textarea class="inp" id="no-comment" placeholder="Дополнительная информация"></textarea></div>
+  </div><div class="formactions"><button class="btn" data-act="order-create">Создать заказ</button><button class="btn ghost" data-act="ord-back">Отмена</button></div></div>`),
+...(useMock ? {} : {10:()=>shell('tools',`<div class="head"><div><h2>Инструменты оператора</h2><p id="tools-status" role="status"></p></div>
+  <button class="btn ghost" data-act="refresh-live">Обновить</button></div>
+  <div class="scroll"><div class="tools-grid">
+    <article class="pcard"><h3>Найти ячейку</h3><p>Введите адрес, чтобы открыть ячейку на карте.</p>
+      <select id="tools-cell" aria-label="Адрес ячейки"></select>
+      <div class="tools-subhead"><h4>Пустые ячейки</h4><b id="tools-empty-count"></b></div>
+      <div id="tools-empty" class="tools-list scroll"></div>
+    </article>
+    <div class="tools-side"><article class="pcard"><h3>Подбор размещения</h3><p>Подберите адрес для партии по остаткам и открытым заданиям.</p>
+      <button class="btn" type="button" data-act="tools-placement">Открыть форму размещения</button>
+    </article></div>
+  </div></div>`)}),
+9:()=>shell('buy',`<div class="head"><div><button type="button" class="backlink" data-act="form-back">${ic('back')}К формам</button><h2>Шаблон закупки</h2></div></div>
+  <div class="formcard"><div class="grid2">
+    <div class="full"><label class="fl">Товар</label><input class="inp" id="nf-product" placeholder="Наименование товара"></div>
+    <div><label class="fl">Количество</label><input class="inp" id="nf-qty" type="number" min="1" placeholder="0"></div>
+    <div><label class="fl">Склад</label><select class="inp" id="nf-wh">${whOpts()}</select></div>
+    <div><label class="fl">Сроки доставки</label><input class="inp" id="nf-delivery" placeholder="например, 7 дней"></div>
+    <div><label class="fl">Цена за единицу, ₽</label><input class="inp" id="nf-price" type="number" min="0" placeholder="0"></div>
+  </div>
+  <div class="total"><span>Итоговая сумма</span><b id="nf-total">0 ₽</b></div>
+  <div class="formactions"><button class="btn" data-act="form-create">Создать форму</button></div></div>`)
+};
+
+/* ================= НАВИГАЦИЯ ================= */
+const world = document.getElementById('world');
+const framesEl = document.getElementById('frames');
+for (const [id, template] of Object.entries(TPL)) {
+  const frame = document.createElement('section');
+  frame.className = 'frame';
+  frame.id = 'frame' + id;
+  frame.innerHTML = '<div class="frame-body"></div>';
+  frame.firstElementChild.innerHTML = template();
+  framesEl.append(frame);
+}
+const body = id => document.querySelector('#frame' + id + ' .frame-body');
+
+function go(id) {
+  if (id === 3) renderDashboard();
+  if (id === 10) renderTools();
+  document.getElementById('frame' + S.active).classList.remove('active');
+  S.active = id;
+  document.getElementById('frame' + id).classList.add('active');
+  const focus = body(id).querySelector('h2, #login');
+  if (focus?.matches('h2')) focus.tabIndex = -1;
+  focus?.focus({preventScroll:true});
+}
+
+function canPasteIntoField() {
+  const field = document.activeElement;
+  return Boolean(field?.closest('.frame.active') && !field.disabled && !field.readOnly &&
+    field.matches('textarea, input:not([type]), input[type="text"], input[type="password"], input[type="number"]'));
+}
+
+function pasteIntoField(text) {
+  if (canPasteIntoField()) document.execCommand('insertText', false, text);
+}
+
+let toastT;
+function toast(msg,err){
+  const t=document.getElementById('toast');t.textContent=msg;t.classList.toggle('err',!!err);t.classList.add('show');
+  clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),2600);
+}
+
+/* ================= ЛОГИКА: ВХОД И СМЕНА ================= */
+function doLogin(){
+  S.user=document.getElementById('login').value.trim()||'Кладовщик';
+  document.getElementById('pass').value='';
+  go(3);
+}
+['login','pass'].forEach(id=>document.getElementById(id).addEventListener('keydown',e=>{if(e.key==='Enter')doLogin()}));
+
+/* ================= ЛОГИКА: СКЛАДЫ ================= */
+const mapArea=()=>document.getElementById('mapArea');
+function renderMap(){
+  const w=WHD[S.wh];
+  document.getElementById('mapTitle').textContent=w.name;
+  document.getElementById('mapSub').textContent=w.addr+' · '+w.sectors.length+' секторов';
+  document.getElementById('mapTabs').innerHTML=WHD.map((x,i)=>`<div class="tab ${i===S.wh?'on':''}" data-act="map-tab" data-i="${i}">${x.name.split(' ')[0]}</div>`).join('');
+  document.getElementById('mapStats').innerHTML=
+    `<div class="stat"><small>Всего ячеек</small><b>${w.total}</b></div>
+     <div class="stat"><small>Занято</small><b>${w.occupied}</b></div>
+     <div class="stat"><small>Свободно</small><b>${w.total-w.occupied}</b></div>
+     <div class="stat"><small>Заполненность</small><b style="color:var(--acc2)">${w.fill}%</b></div>`;
+  mapArea().innerHTML=w.sectors.map((s,si)=>{
+    const q=s.cells.reduce((a,c)=>a+c.qty,0),cap=s.cells.reduce((a,c)=>a+c.cap,0);
+    return `<div class="sector" data-act="sector" data-s="${si}" style="grid-column:span ${s.span}">
+      <div class="sec-title"><span>${s.title}</span><span>${s.code}</span></div>
+      <div class="cells" style="grid-template-columns:repeat(${s.cols},1fr)">${s.cells.map((c,ci)=>`<div class="cell ${c.qty===0?'e':''}" data-act="cell" data-s="${si}" data-c="${ci}">${c.code}${c.qty?`<span class="bar" style="width:${Math.round(c.qty/c.cap*100)}%"></span>`:''}</div>`).join('')}</div>
+      <div class="sec-foot"><span>Сектор ${s.code}</span><span>${q} / ${cap} шт</span></div></div>`}).join('');
+  S.selS=null;S.selC=null;
+  document.getElementById('cellInfo').innerHTML='<span class="mut">Выберите сектор или ячейку на карте склада</span>';
+}
+function pick(si,ci){
+  const w=WHD[S.wh],s=w.sectors[si];
+  S.selS=si;S.selC=ci;
+  const area=mapArea();
+  area.querySelectorAll('.sel').forEach(n=>n.classList.remove('sel'));
+  const sec=area.querySelector(`.sector[data-s="${si}"]`);sec.classList.add('sel');
+  const info=document.getElementById('cellInfo');
+  if(ci==null){
+    const q=s.cells.reduce((a,c)=>a+c.qty,0),cap=s.cells.reduce((a,c)=>a+c.cap,0);
+    info.innerHTML=`<span class="code">${s.code}</span><span><b>Сектор «${s.title}»</b> · ${s.cells.length} ячеек · занято ${s.cells.filter(c=>c.qty).length}</span><div class="pb"><div class="pbar"><i style="width:${Math.round(q/cap*100)}%"></i></div></div>`;
+  }else{
+    const c=s.cells[ci];
+    sec.querySelector(`.cell[data-c="${ci}"]`).classList.add('sel');
+    const pct=Math.round(c.qty/c.cap*100);
+    info.innerHTML=`<span class="code">${c.code}</span><span>${c.qty?`<b>${c.item}</b> · ${c.qty} / ${c.cap} шт`:'<b>Ячейка свободна</b> · вместимость '+c.cap+' шт'} · сектор «${s.title}»</span><div class="pb"><div class="pbar"><i style="width:${pct}%"></i></div></div>`;
+  }
+}
+
+/* ================= ЛОГИКА: ЗАКАЗЫ ================= */
+const ST={active:['act','В работе'],done:['done','Выполнен'],cancel:['cancel','Отменён']};
+function renderOrders(){
+  const cnt=k=>D.orders.filter(o=>o.status===k).length;
+  document.getElementById('ordTabs').innerHTML=[['active','Активные'],['done','Выполненные'],['cancel','Отменённые']]
+    .map(([k,l])=>`<div class="tab ${S.ordTab===k?'on':''}" data-act="ord-tab" data-v="${k}">${l} (${cnt(k)})</div>`).join('');
+  document.getElementById('ordSub').textContent={active:'Активные заказы',done:'Выполненные заказы',cancel:'Отменённые заказы'}[S.ordTab];
+  const list=D.orders.filter(o=>o.status===S.ordTab);
+  document.getElementById('ordList').innerHTML=list.length?list.map(o=>`<div class="row" data-act="ord-open" data-id="${o.id}">
+    <span class="mut">№${o.id}</span><span class="b">${esc(o.client)}</span><span>${esc(o.product)}</span><span>${o.qty}</span>
+    <span class="mut">${esc(o.warehouse)}</span><span class="mut">${fmt(o.due)}</span><span><i class="badge ${ST[o.status][0]}">${ST[o.status][1]}</i></span></div>`).join(''):'<div class="empty">Заказов в этой категории нет</div>';
+}
+function openOrder(id){
+  const o=D.orders.find(o=>o.id===id);if(!o)return;
+  S.selOrder=id;
+  const m=document.getElementById('ordModal');
+  m.innerHTML=`<div class="modal"><div class="mhead"><div><h3>Заказ №${o.id}</h3><i class="badge ${ST[o.status][0]}">${ST[o.status][1]}</i></div>
+    <button class="xbtn" data-act="om-close">${ic('x')}</button></div>
+    <div class="grid2">
+      <div><label class="fl">Клиент</label><input class="inp" id="om-client" value="${esc(o.client)}"></div>
+      <div><label class="fl">Товар</label><input class="inp" id="om-product" value="${esc(o.product)}"></div>
+      <div><label class="fl">Количество</label><input class="inp" id="om-qty" type="number" min="1" value="${o.qty}"></div>
+      <div><label class="fl">Склад</label><select class="inp" id="om-wh">${whOpts(o.warehouse)}</select></div>
+      <div class="full"><label class="fl">Срок выполнения</label><input class="inp" id="om-due" type="date" value="${o.due||''}"></div>
+      <div class="full"><label class="fl">Комментарий</label><textarea class="inp" id="om-comment">${esc(o.comment)}</textarea></div>
+    </div>
+    <div class="mfoot">
+      <button class="btn ghost" data-act="om-save">Сохранить</button>
+      ${o.status==='active'
+        ?`<button class="btn ok" data-act="om-done">${ic('check')}Выполнен</button><button class="btn danger" data-act="om-cancel">Отменить заказ</button>`
+        :`<button class="btn ok" data-act="om-reopen">Вернуть в активные</button>`}
+    </div></div>`;
+  m.classList.add('show');
+}
+function closeOrder(){S.selOrder=null;document.getElementById('ordModal').classList.remove('show')}
+function readOrderEdits(){
+  const o=D.orders.find(o=>o.id===S.selOrder);if(!o)return null;
+  const g=id=>document.getElementById(id).value;
+  const client=g('om-client').trim(),product=g('om-product').trim(),qty=parseInt(g('om-qty'),10);
+  if(!client||!product||!(qty>0)){toast('Заполните клиента, товар и количество',true);return null}
+  Object.assign(o,{client,product,qty,warehouse:g('om-wh'),due:g('om-due'),comment:g('om-comment').trim()});
+  return o;
+}
+function createOrder(){
+  const g=id=>document.getElementById(id);
+  const req=['no-client','no-product','no-qty'];let bad=false;
+  req.forEach(id=>{const v=g(id).value.trim();const b=!v||(id==='no-qty'&&!(parseInt(v,10)>0));g(id).classList.toggle('bad',b);if(b)bad=true});
+  if(bad){toast('Заполните обязательные поля: клиент, товар, количество',true);return}
+  const o={id:S.nextOrder++,client:g('no-client').value.trim(),product:g('no-product').value.trim(),qty:parseInt(g('no-qty').value,10),
+    warehouse:g('no-wh').value,due:g('no-due').value,comment:g('no-comment').value.trim(),status:'active'};
+  D.orders.unshift(o);S.ordTab='active';renderOrders();
+  ['no-client','no-product','no-qty','no-due','no-comment'].forEach(id=>g(id).value='');
+  go(5);toast(`Заказ №${o.id} создан`);
+}
+
+/* ================= ЛОГИКА: ЗАКУПКА ================= */
+const FST={'Черновик':'neutral','Отправлена':'act','Подтверждена':'done','Создана':'neutral'};
+function renderForms(){
+  document.getElementById('formList').innerHTML=`<div class="pgrid">${D.forms.map(f=>`<div class="pcard">
+    <div class="top"><span>${f.id}</span><i class="badge ${FST[f.status]||'neutral'}">${f.status}</i></div>
+    <h4>${esc(f.product)}</h4>
+    <div class="pmeta"><div><small>Количество</small>${f.qty} шт</div><div><small>Склад</small>${esc(f.warehouse)}</div>
+    <div><small>Сроки доставки</small>${esc(f.delivery||'—')}</div><div><small>Цена за ед.</small>${money(f.price)}</div></div>
+    <div class="sum"><span>Итого</span><b>${money(f.qty*f.price)}</b></div></div>`).join('')}</div>`;
+}
+function calcTotal(){
+  const q=parseFloat(document.getElementById('nf-qty').value)||0,p=parseFloat(document.getElementById('nf-price').value)||0;
+  document.getElementById('nf-total').textContent=money(q*p);
+}
+['nf-qty','nf-price'].forEach(id=>document.getElementById(id).addEventListener('input',calcTotal));
+function createForm(){
+  const g=id=>document.getElementById(id);let bad=false;
+  ['nf-product','nf-qty'].forEach(id=>{const v=g(id).value.trim();const b=!v||(id==='nf-qty'&&!(parseInt(v,10)>0));g(id).classList.toggle('bad',b);if(b)bad=true});
+  if(bad){toast('Укажите товар и количество',true);return}
+  const f={id:'ЗК-00'+(S.nextForm++),product:g('nf-product').value.trim(),qty:parseInt(g('nf-qty').value,10),warehouse:g('nf-wh').value,
+    delivery:g('nf-delivery').value.trim(),price:parseFloat(g('nf-price').value)||0,status:'Создана'};
+  D.forms.unshift(f);renderForms();
+  ['nf-product','nf-qty','nf-delivery','nf-price'].forEach(id=>g(id).value='');calcTotal();
+  go(6);toast(`Форма ${f.id} создана`);
+}
+
+/* ================= ОБРАБОТЧИК КЛИКОВ ================= */
+world.addEventListener('click',e=>{
+  if(e.target.id==='ordModal'){closeOrder();return}
+  const nav=e.target.closest('[data-nav]');
+  if(nav){go(+nav.dataset.nav);return}
+  const a=e.target.closest('[data-act]');if(!a)return;
+  const id=a.dataset.id,act=a.dataset.act;
+  switch(act){
+    case 'login':doLogin();break;
+    case 'pick-wh':S.wh=+a.dataset.i;renderMap();go(7);break;
+    case 'map-back':go(4);break;
+    case 'map-tab':S.wh=+a.dataset.i;renderMap();break;
+    case 'sector':pick(+a.dataset.s,null);break;
+    case 'cell':pick(+a.dataset.s,+a.dataset.c);break;
+    case 'ord-tab':S.ordTab=a.dataset.v;renderOrders();break;
+    case 'ord-add':go(8);break;
+    case 'refresh-live':renderDashboard();break;
+    case 'ord-back':go(5);break;
+    case 'ord-open':openOrder(+id);break;
+    case 'om-close':closeOrder();break;
+    case 'om-save':if(readOrderEdits()){renderOrders();closeOrder();toast('Изменения сохранены')}break;
+    case 'om-done':{const o=readOrderEdits();if(o){o.status='done';renderOrders();closeOrder();toast(`Заказ №${o.id} отмечен выполненным`)}break}
+    case 'om-cancel':{const o=readOrderEdits();if(o){o.status='cancel';renderOrders();closeOrder();toast(`Заказ №${o.id} отменён`,true)}break}
+    case 'om-reopen':{const o=readOrderEdits();if(o){o.status='active';S.ordTab='active';renderOrders();closeOrder();toast(`Заказ №${o.id} возвращён в активные`)}break}
+    case 'order-create':createOrder();break;
+    case 'form-new':go(9);break;
+    case 'form-back':go(6);break;
+    case 'form-create':createForm();break;
+  }
+});
+document.addEventListener('input',e=>{if(e.target.classList&&e.target.classList.contains('bad'))e.target.classList.remove('bad')});
+
+/* CHOICES */
+/* DASHBOARD_ADAPTER */
+/* LIVE_ADAPTER */
+/* ================= СТАРТ ================= */
+renderOrders();renderForms();renderMap();calcTotal();
+go(1);
+</script>
+</body>
+</html>

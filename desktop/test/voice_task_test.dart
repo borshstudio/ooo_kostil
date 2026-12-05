@@ -23,6 +23,16 @@ class _VoiceApi extends DemoWarehouseApi {
 }
 
 void main() {
+  test('Parses a catalog item spoken in the genitive plural', () {
+    final draft = parseVoiceTask(
+      'Разместить десять коробок упаковочных в А один два',
+      const [Product('box', 'Коробка упаковочная')],
+      const [WarehouseCell('A-1-2', 'A', 1, 2, false)],
+    );
+    expect(draft.productId, 'box');
+    expect(draft.quantity, 10);
+    expect(draft.to, 'A-1-2');
+  });
   test(
     'Parses Russian inflections, numbers and explicit address directions',
     () {
@@ -78,6 +88,15 @@ void main() {
       );
     },
   );
+
+  test('Parses the accusative form of one', () {
+    final task = parseVoiceTask(
+      'Отобрать одну клавиатуру из А один три',
+      _products,
+      _cells,
+    );
+    expect((task.quantity, task.from), (1, 'A-1-3'));
+  });
 
   test('Parses the documented demo command', () {
     final task = parseVoiceTask(
