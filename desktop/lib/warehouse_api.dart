@@ -8,6 +8,7 @@ import 'warehouse.dart';
 
 abstract interface class WarehouseApi {
   Future<List<Product>> products(String query);
+  Future<Product?> productByBarcode(String code);
   Future<List<WarehouseCell>> cells();
   Future<List<CellItem>> cellItems(String address);
   Future<List<StockPosition>> stock(String productId);
@@ -265,6 +266,23 @@ class HttpWarehouseApi implements WarehouseApi {
       _list('products', Product.fromJson, query: {'query': query});
 
   @override
+  Future<Product?> productByBarcode(String code) async {
+    final barcode = code.trim();
+    if (barcode.isEmpty) return null;
+    try {
+      final products = await _list(
+        'products',
+        Product.fromJson,
+        query: {'barcode': barcode},
+      );
+      return products.length == 1 ? products.single : null;
+    } on WarehouseApiException catch (error) {
+      if (error.code == 'UNKNOWN_CODE') return null;
+      rethrow;
+    }
+  }
+
+  @override
   Future<List<WarehouseCell>> cells() => _list('cells', WarehouseCell.fromJson);
 
   @override
@@ -361,6 +379,11 @@ class DemoWarehouseApi implements WarehouseApi {
         (product) => product.name.toLowerCase().contains(query.toLowerCase()),
       )
       .toList();
+
+  @override
+  Future<Product?> productByBarcode(String code) async => _products
+      .where((product) => demoCode(product.id) == code.trim())
+      .firstOrNull;
 
   @override
   Future<List<WarehouseCell>> cells() async => [
@@ -504,8 +527,11 @@ class DemoWarehouseApi implements WarehouseApi {
     _operations.add(
       WarehouseOperation(
         id: task.id,
+        taskId: task.id,
         type: task.type,
         productName: task.productName,
+        productId: task.productId,
+        employee: task.employee,
         quantity: quantity,
         completedAt: DateTime.now(),
         from: task.from,

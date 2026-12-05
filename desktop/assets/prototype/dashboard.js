@@ -37,12 +37,18 @@ function renderDashboard() {
       ? 'Данные 1С · обновлено ' + dateTime.format(Math.min(...updatedAt))
       : 'Ожидание данных 1С…';
   dash('error').textContent = [...dashboard.errors.values()].join(' ');
+  const midnight = new Date().setHours(0,0,0,0);
+  const today = operations?.filter(op => Date.parse(op.completedAt) >= midnight);
+  const reserve = reserveAddresses(cells);
+  const reservePicks = operations && reserve ? operations.filter(op =>
+    op.type === 'Отбор' && op.quantity > 0 && reserve.has(op.from) &&
+    Date.parse(op.completedAt) >= Date.now() - 7 * dayMs).length : null;
   dash('stats').innerHTML = [
-    ['Всего ячеек', cells?.length],
-    ['Занято', occupied],
-    ['Свободно', cells ? cells.length - occupied : null],
-    ['Открытые задания', open?.length],
-  ].map(([label, amount]) => `<div class="stat"><small>${label}</small><b>${amount ?? '—'}</b></div>`).join('');
+    statLink('Открытые задания',open?.length,'tasks'),
+    statLink('Операции сегодня',today?.length,'today'),
+    statLink('Свободные ячейки',cells ? cells.length - occupied : null,'zones'),
+    statLink('Отборы из резерва · 7 дней',reservePicks,'reserve'),
+  ].join('');
 
   const zones = new Map();
   for (const cell of cells ?? []) {
@@ -70,11 +76,11 @@ function renderDashboard() {
   dash('operations').innerHTML = inPeriod?.length
     ? `<table class="journal-table"><thead><tr>
         <th scope="col">Дата и время</th><th scope="col">Операция</th><th scope="col">Товар</th>
-        <th scope="col">Маршрут</th><th class="numeric" scope="col">Количество</th>
+        <th scope="col">Маршрут</th><th scope="col">Исполнитель</th><th class="numeric" scope="col">Количество</th>
       </tr></thead><tbody>${inPeriod.map(op => `<tr>
         <td class="mut">${dateTime.format(new Date(op.completedAt))}</td><td><b>${esc(op.type)}</b></td>
         <td>${esc(op.product)}</td><td class="mut">${esc([op.from,op.to].filter(Boolean).join(' → '))}</td>
-        <td class="numeric">${formatCount(op.quantity)} шт.</td></tr>`).join('')}</tbody></table>`
+        <td>${esc(op.employeeName || '—')}</td><td class="numeric">${formatCount(op.quantity)} шт.</td></tr>`).join('')}</tbody></table>`
     : dashEmpty(inPeriod ? 'За выбранный период операций нет.' : 'Ожидание журнала 1С…');
 }
 

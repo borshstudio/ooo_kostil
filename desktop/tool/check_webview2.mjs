@@ -259,6 +259,12 @@ try {
     await click(action(1, 'login'));
     await waitFrame(3);
     await waitText('#dashboard-stats', '40');
+    await click('#dashboard-stats [data-section="today"]');
+    await waitFrame(12);
+    assert.equal(await inspect(q('#analytics-period') + '.value'), 'today');
+    await waitText('#analytics-zone-rows', 'из 20');
+    await click('#frame12 [data-nav="3"]');
+    await waitFrame(3);
     await pointerClick('#dashboard-period-choice');
     await waitText(optionAt('dashboard-period', 1), 'За 7 дней');
     await windowBlur('#dashboard-period-choice');

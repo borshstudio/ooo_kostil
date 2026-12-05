@@ -80,7 +80,7 @@ Future<({PlacementAdvice plan, String basis})?> suggestOperatorPlacement(
         (address: task.from, quantity: task.plannedQuantity),
   ];
   var basis = 'Открытые отборы и перемещения: ${demand.length}.';
-  if (demand.isEmpty && uniqueName) {
+  if (demand.isEmpty) {
     final cutoff = DateTime.now().toUtc().subtract(const Duration(hours: 24));
     List<WarehouseOperation>? operations;
     try {
@@ -95,7 +95,9 @@ Future<({PlacementAdvice plan, String basis})?> suggestOperatorPlacement(
               .where(
                 (op) =>
                     op.type == OperationType.pick &&
-                    op.productName == product.name &&
+                    (op.productId != null
+                        ? op.productId == product.id
+                        : uniqueName && op.productName == product.name) &&
                     op.completedAt.isAfter(cutoff),
               )
               .toList()

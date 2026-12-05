@@ -194,12 +194,15 @@ function disconnect() {
   dashboard.cells = dashboard.tasks = dashboard.operations = null;
   dashboard.updated.clear();
   dashboard.errors.clear();
+  analytics('query').value = '';
+  analytics('product-stock').textContent = '';
   applyCells([]);
   D.orders = [];
   renderOrders();
   closeOrder();
   catalog = catalogPending = null;
   catalogRows = [];
+  catalogBarcodeMatch = null;
   catalogMessage = '';
   byId('catalog-query').value = '';
   renderProductCatalog();
@@ -232,6 +235,7 @@ function applyCells(cells) {
   renderMap();
   if (S.active === 8 && !submitting) syncDestinationChoices();
   if (S.active === 3) renderDashboard();
+  if (S.active === 12) renderAnalytics();
 }
 
 function groupCells(cells, field) {
@@ -260,16 +264,14 @@ function mapHeat(zones) {
     return {byCell, max};
   }
   const product = selectedProduct ? catalog?.find(item => item.id === selectedProduct) : null;
-  if (selectedProduct && (!product || catalog.filter(item => item.name === product.name).length !== 1)) {
-    legend.textContent = 'Историю этого товара нельзя однозначно определить по названию.';
-    return {byCell, max};
-  }
+  const uniqueName = product && catalog.filter(item => item.name === product.name).length === 1;
   const cutoff = Date.now() - heatWindowDays * 86400_000;
   const known = new Set([...zones.values()].flat().map(cell => cell.address));
   for (const op of operations) {
     if (op.type !== 'Отбор' || !known.has(op.from) || op.quantity <= 0 ||
         !(Date.parse(op.completedAt) >= cutoff) ||
-        (product && op.product !== product.name)) continue;
+        (selectedProduct && !(op.productId ? op.productId === selectedProduct :
+          uniqueName && op.product === product.name))) continue;
     const count = (byCell.get(op.from) ?? 0) + 1;
     byCell.set(op.from, count);
     max = Math.max(max, count);
@@ -548,11 +550,13 @@ async function selectCellProduct(productId) {
   byId('stock-details').open = true;
 }
 
+const orderStatus = order => order.status === 'active' ? (order.employeeId ? 'В работе' : 'Свободно') : ST[order.status][1];
+const orderEmployee = order => order.employeeName || (order.status === 'active' ? 'Не назначен' : 'Не указан');
 const taskNotice = document.createElement('p');
 taskNotice.className = 'dashnotice';
 taskNotice.setAttribute('role','status');
 byId('ordTabs').before(taskNotice);
-orderHead.innerHTML = '<span>Номер</span><span>Операция</span><span>Товар</span><span class="numeric">План, шт.</span><span>Маршрут</span><span class="numeric">Факт, шт.</span><span>Статус</span>';
+orderHead.innerHTML = '<span>Номер</span><span>Операция</span><span>Товар</span><span class="numeric">План, шт.</span><span>Маршрут</span><span class="numeric">Факт, шт.</span><span>Исполнитель</span><span>Статус</span>';
 const taskTable = document.createElement('div');
 taskTable.className = 'task-table scroll';
 taskTable.setAttribute('role', 'group');
@@ -573,29 +577,54 @@ renderOrders = function () {
     `<button type="button" class="row live-order-row" data-act="ord-open" data-id="${esc(o.id)}" data-focus-key="order:${esc(o.id)}">
       <span class="task-number" title="${esc(o.id)}">${esc(taskNumber(o.id))}</span><span class="b">${esc(o.type)}</span>
       <span>${esc(o.product)}</span><span class="numeric">${formatCount(o.qty)}</span><span class="mut">${esc(route(o))}</span>
-      <span class="numeric">${o.actual == null ? '—' : formatCount(o.actual)}</span><span><i class="badge ${ST[o.status][0]}">${ST[o.status][1]}</i></span>
+      <span class="numeric">${o.actual == null ? '—' : formatCount(o.actual)}</span>
+      <span class="order-employee ${o.employeeId ? '' : 'mut'}">${esc(orderEmployee(o))}</span><span><i class="badge ${ST[o.status][0]}">${orderStatus(o)}</i></span>
     </button>`
   ).join('') : '<div class="empty">Заданий в этой категории нет</div>');
 };
 const route = o => [o.from, o.to].filter(Boolean).join(' → ') || '—';
+function formatTaskDuration(startedAt, completedAt) {
+  const started = Date.parse(startedAt);
+  const completed = Date.parse(completedAt);
+  if (!Number.isFinite(started) || !Number.isFinite(completed) || completed < started) return null;
+  const seconds = Math.floor((completed - started) / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return [hours ? hours + ' ч' : '', minutes ? minutes + ' мин' : '',
+    !hours ? seconds % 60 + ' с' : ''].filter(Boolean).join(' ');
+}
 openOrder = function (id) {
   const o = D.orders.find(order => order.id === id);
   if (!o) { closeOrder(); return; }
   S.selOrder = id;
   const modal = byId('ordModal');
   const opening = !modal.classList.contains('show');
+  const operation = o.status === 'done' && dashboard.operations?.find(item => item.taskId === o.id);
+  const completed = operation && Number.isFinite(Date.parse(operation.completedAt))
+    ? dateTime.format(new Date(operation.completedAt))
+    : dashboard.errors.has('operations') ? 'Журнал недоступен'
+    : dashboard.operations == null ? 'Загружаем время…' : 'В журнале время не найдено';
+  const duration = formatTaskDuration(o.startedAt, operation?.completedAt);
+  const durationText = duration ?? (o.startedAt ? 'Время выполнения недоступно' : 'Время начала не зафиксировано');
   renderControls(modal, `<div class="modal" role="dialog" aria-modal="true" aria-label="Складское задание">
     <div class="mhead"><div><h3>Задание ${esc(taskNumber(o.id))}</h3>
-      <span class="badge ${ST[o.status][0]}">${ST[o.status][1]}</span></div>
+      <span class="badge ${ST[o.status][0]}">${orderStatus(o)}</span></div>
     <button class="xbtn" data-act="om-close" data-focus-key="order-close-icon" aria-label="Закрыть">${ic('x')}</button></div>
     <div class="grid2">
       <div><label class="fl">Операция</label>${esc(o.type)}</div><div><label class="fl">Товар</label>${esc(o.product)}</div>
       <div><label class="fl">План</label>${formatCount(o.qty)} шт.</div><div><label class="fl">Факт</label>${o.actual == null ? '—' : formatCount(o.actual) + ' шт.'}</div>
       <div><label class="fl">Откуда</label>${esc(o.from || '—')}</div><div><label class="fl">Куда</label>${esc(o.to || '—')}</div>
+      <div><label class="fl">Исполнитель</label>${esc(orderEmployee(o))}</div>
+      <div><label class="fl">ID исполнителя</label><code class="employee-id">${esc(o.employeeId || '—')}</code></div>
+      ${o.status === 'done' ? `<div><label class="fl">Выполнено</label>${esc(completed)}</div>
+        <div><label class="fl">Выполнено за</label>${esc(durationText)}</div>` : ''}
     </div><div class="task-id"><span class="fl">Полный номер</span><div><code>${esc(o.id)}</code>
       <button class="btn ghost" type="button" data-act="copy-task-id" data-focus-key="copy-task-id">Копировать</button></div></div></div>`);
   modal.classList.add('show');
-  if (opening) modal.querySelector('button').focus();
+  if (opening) {
+    modal.querySelector('button').focus();
+    if (o.status === 'done') refresh(false, true);
+  }
 
 };
 
@@ -1045,10 +1074,10 @@ async function refreshPart(key, load, afterMutation = false) {
   }
 }
 
-function refresh(afterMutation = false) {
+function refresh(afterMutation = false, forceJournal = false) {
   if (!connected) return;
   const page = S.active;
-  if (page === 3 || page === 7 || afterMutation) {
+  if (page === 3 || page === 7 || page === 12 || afterMutation) {
     void refreshPart('cells', async isCurrent => {
       try {
         const cells = await callHost('cells');
@@ -1061,11 +1090,12 @@ function refresh(afterMutation = false) {
         mapError = `Не удалось обновить карту. ${error.message}`;
         dashboard.errors.set('cells', 'Схема склада временно недоступна.');
         renderMap();
-              if (S.active === 3) renderDashboard();
+        if (S.active === 3) renderDashboard();
+        if (S.active === 12) renderAnalytics();
       }
     }, afterMutation);
   }
-  if (page === 3 || page === 5 || afterMutation) {
+  if (page === 3 || page === 5 || page === 12 || afterMutation) {
     void refreshPart('tasks', async isCurrent => {
       try {
         const tasks = await callHost('tasks');
@@ -1083,9 +1113,13 @@ function refresh(afterMutation = false) {
       }
       renderOrders();
       if (S.active === 3) renderDashboard();
+      if (S.active === 12) renderAnalytics();
     }, afterMutation);
   }
-  if (page === 3 || (page === 7 && mapView.heat)) {
+  const completedCardOpen = page === 5 && D.orders.some(order =>
+    order.id === S.selOrder && order.status === 'done');
+  if (page === 3 || page === 12 || (page === 7 && mapView.heat) ||
+      (completedCardOpen && (forceJournal || (dashboard.updated.get('operations') ?? 0) < Date.now() - 15_000))) {
     void refreshPart('operations', async isCurrent => {
       try {
         const operations = await callHost('operations');
@@ -1098,7 +1132,9 @@ function refresh(afterMutation = false) {
         dashboard.errors.set('operations', 'Журнал операций временно недоступен.');
       }
       if (S.active === 3) renderDashboard();
+      if (S.active === 12) renderAnalytics();
       if (S.active === 7 && mapView.heat) renderMap();
+      if (S.active === 5 && S.selOrder) openOrder(S.selOrder);
     });
   }
   if (page === 7) {
@@ -1209,12 +1245,100 @@ openCatalog = async function () {
 async function showCatalogProduct(productId) {
   const currentSession = session;
   await loadMapProducts();
+  if (session === currentSession && catalog?.some(item => item.id === productId) &&
+      !Array.from(mapProduct.options).some(option => option.value === productId)) {
+    populateChoice(mapProduct, mapChoice, catalog);
+  }
   if (session !== currentSession || S.active !== 11 ||
       !Array.from(mapProduct.options).some(option => option.value === productId)) return;
   go(7);
   mapProduct.value = productId;
   mapProduct.dispatchEvent(new Event('change'));
 }
+
+async function analyticsProduct(name, checkStock = false, productId) {
+  const currentSession = session;
+  const output = analytics('product-stock');
+  const current = () => currentSession === session && S.active === 12 &&
+    (!checkStock || analytics('query').value.trim() === name);
+  if (!name) {
+    output.textContent = 'Введите точное название товара.';
+    return;
+  }
+  if (checkStock) output.textContent = 'Сверяем остатки…';
+  try {
+    const products = await loadCatalog();
+    if (!current()) return;
+    const matches = products.filter(product => productId ? product.id === productId : normalizeChoice(product.name) === normalizeChoice(name));
+    if (matches.length !== 1) {
+      output.textContent = 'Укажите однозначное название или название с артикулом из каталога.';
+      return;
+    }
+    const product = matches[0];
+    if (!checkStock) {
+      await loadMapProducts();
+      if (!current()) return;
+      go(7);
+      mapProduct.value = product.id;
+      mapProduct.dispatchEvent(new Event('change'));
+      return;
+    }
+    const positions = await positiveStock(product.id);
+    if (!current()) return;
+    rememberProductAmount(product.id,positions);
+    const total = [...positions.values()].reduce((sum, quantity) => sum + quantity,0);
+    const picked = dashboard.operations?.some(op => op.type === 'Отбор' && (op.productId ? op.productId === product.id : op.product === product.name) &&
+      Date.parse(op.completedAt) >= (analytics('period').value === 'today'
+        ? new Date().setHours(0,0,0,0) : Date.now() - Number(analytics('period').value) * dayMs));
+    output.textContent = `${product.name} · ${formatCount(total)} шт. · ${positions.size} ячеек` +
+      (total > 0 && picked === false && !dashboard.errors.has('operations') ? ' · есть остаток, отборов за период нет' : '');
+  } catch {
+    if (current()) output.textContent = 'Не удалось получить данные товара.';
+  }
+}
+
+let barcodeRequest = 0;
+async function lookupCatalogBarcode() {
+  const field = byId('catalog-query');
+  const code = field.value.trim();
+  const request = ++barcodeRequest;
+  const currentSession = session;
+  const current = () => connected && session === currentSession && request === barcodeRequest &&
+    S.active === 11 && field.value.trim() === code;
+  catalogBarcodeMatch = null;
+  if (!code) {
+    catalogMessage = 'Введите штрихкод с этикетки.';
+    renderProductCatalog();
+    return;
+  }
+  catalogMessage = 'Ищем товар по штрихкоду…';
+  renderProductCatalog();
+  try {
+    const product = await callHost('productByBarcode', {code});
+    if (!current()) return;
+    if (product) {
+      if (!catalog?.some(item => item.id === product.id)) catalog = [...(catalog ?? []), product];
+      catalogBarcodeMatch = product.id;
+      catalogMessage = 'Товар найден по штрихкоду.';
+      syncProductCatalog();
+      requestCatalogAmounts();
+    } else {
+      catalogMessage = 'По этому штрихкоду товар не найден.';
+      renderProductCatalog();
+    }
+  } catch (error) {
+    if (!current()) return;
+    catalogMessage = error.message || 'Поиск по штрихкоду недоступен.';
+    renderProductCatalog();
+  }
+}
+byId('catalog-query').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && /^\d+$/.test(event.currentTarget.value.trim())) {
+    event.preventDefault();
+    void lookupCatalogBarcode();
+  }
+});
+byId('catalog-query').addEventListener('input', () => { barcodeRequest++; });
 
 const guarded = new Set(['pick-wh','ord-add','ord-open','order-create','catalog-product','live-cell','live-cell-order']);
 world.addEventListener('click', event => {
@@ -1292,6 +1416,18 @@ world.addEventListener('click', event => {
     mapProduct.value = '';
     mapProduct.dispatchEvent(new Event('change'));
     mapChoice.trigger.focus();
+  } else if (action === 'analytics-product' || action === 'analytics-stock' || action === 'analytics-cell') {
+    consume();
+    if (action === 'analytics-cell') {
+      go(7);
+      selectCell(target.dataset.name, true);
+    } else {
+      const checkStock = action === 'analytics-stock';
+      void analyticsProduct(checkStock ? analytics('query').value.trim() : target.dataset.name, checkStock, target.dataset.product);
+    }
+  } else if (action === 'catalog-barcode') {
+    consume();
+    void lookupCatalogBarcode();
   } else if (action === 'catalog-product') {
     consume();
     void showCatalogProduct(target.dataset.product);

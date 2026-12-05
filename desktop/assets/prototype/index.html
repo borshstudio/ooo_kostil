@@ -18,6 +18,7 @@
 <script>
 /* ================= ИКОНКИ ================= */
 const ICONS={
+  chart:'<path d="M4 20h16M6 17v-5m6 5V7m6 10V4"/>',
   box:'<path d="m3 7 9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10M7.5 5l9 4"/>',
   grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   wh:'<path d="M3 21V9l9-6 9 6v12"/><path d="M7 21v-8h10v8"/><path d="M7 17h10"/>',
@@ -79,7 +80,7 @@ let D=initData();
 const S={active:1,wh:0,selS:null,selC:null,ordTab:'active',selOrder:null,nextOrder:1047,user:'Кладовщик'};
 
 /* ================= ПОСТРОЕНИЕ ЭКРАНОВ ================= */
-const NAV=[[3,'grid','Дашборд','dashboard'],[useMock?4:7,'wh',useMock?'Склады':'Склад','wh'],[5,'cart',useMock?'Заказы':'Задания','ord'],[11,'box','Товары','products']];
+const NAV=[[3,'grid','Дашборд','dashboard'],[useMock?4:7,'wh',useMock?'Склады':'Склад','wh'],[5,'cart',useMock?'Заказы':'Задания','ord'],[11,'box','Товары','products'],[12,'chart','Аналитика','analytics']];
 const brandMark = `<svg class="brand-mark" viewBox="175 72 472 377" aria-hidden="true" focusable="false">
   <g class="brand-base">
     <path d="M237 155 L263 115 H334 L292 421 H258 L294 155 Z M185 220 L209 177 H277 L243 421 H209 L236 220 Z"/>
@@ -168,12 +169,38 @@ const TPL={
 11:()=>shell('products',`<div class="head"><div><h2>Товары</h2></div></div>
   <div class="product-catalog">
     <label class="fl" for="catalog-query">Найти товар</label>
-    <input class="inp" type="search" id="catalog-query" placeholder="Название или артикул">
+    <div class="catalog-search">
+      <input class="inp" type="search" id="catalog-query" placeholder="Название, артикул или штрихкод">
+      ${useMock ? '' : '<button type="button" class="btn ghost" data-act="catalog-barcode">Найти по штрихкоду</button>'}
+    </div>
     <p id="catalog-status" class="mut" role="status"></p>
     <div class="catalog-heading"><span>Товар</span><span>Остаток</span></div>
     <div class="catalog-results scroll">
       <ul class="catalog-list" id="catalog-list"></ul>
       <button class="btn ghost catalog-more" id="catalog-more" type="button" hidden>Показать ещё</button>
+    </div>
+  </div>`),
+12:()=>shell('analytics',`<div class="head"><div><h2>Аналитика</h2><p id="analytics-status" role="status"></p></div></div>
+  <div class="analytics-filters">
+    <label><span class="fl">Период журнала</span><select class="inp" id="analytics-period">
+      <option value="today">Сегодня</option><option value="1">За 24 часа</option><option value="7" selected>За 7 дней</option><option value="30">За 30 дней</option>
+    </select></label>
+    <label><span class="fl">Сектор</span><select class="inp" id="analytics-zone"><option value="">Все секторы</option></select></label>
+    <label><span class="fl">Товар</span><input class="inp" type="search" id="analytics-query" placeholder="Название или артикул"></label>
+  </div>
+  <div class="analytics-scroll scroll">
+    <div class="stats" id="analytics-stats"></div>
+    <div class="analytics-grid">
+      <article class="pcard wide" id="analytics-activity"><h3>Операции по времени</h3><div id="analytics-chart"></div></article>
+      <article class="pcard" id="analytics-zones"><h3>Заполненность секторов</h3><div id="analytics-zone-rows"></div></article>
+      <article class="pcard" id="analytics-tasks"><h3>Задания</h3><div id="analytics-task-rows"></div></article>
+      <article class="pcard" id="analytics-products"><div class="dashctl"><h3>Товары по активности</h3>
+        <select class="inp" id="analytics-ranking" aria-label="Единица рейтинга"><option value="picks">По отборам</option><option value="units">По штукам</option></select></div>
+        <div id="analytics-product-rows"></div>
+        ${useMock ? '' : '<button type="button" class="btn ghost analytics-stock-button" data-act="analytics-stock">Проверить остаток по названию</button><p id="analytics-product-stock" class="dashsmall" role="status"></p>'}</article>
+      <article class="pcard" id="analytics-reserve"><h3>Отборы из резерва</h3><div id="analytics-reserve-rows"></div></article>
+      <article class="pcard" id="analytics-employees"><h3>Исполнители</h3><div id="analytics-employee-rows"></div></article>
+      <article class="pcard wide" id="analytics-cells"><h3>Ячейки по числу отборов</h3><div id="analytics-cell-rows"></div></article>
     </div>
   </div>`)
 };
@@ -194,6 +221,7 @@ const body = id => document.querySelector('#frame' + id + ' .frame-body');
 function go(id) {
   if (id === 3) renderDashboard();
   if (id === 11) void openCatalog();
+  if (id === 12) renderAnalytics();
   document.getElementById('frame' + S.active).classList.remove('active');
   S.active = id;
   document.getElementById('frame' + id).classList.add('active');
@@ -543,11 +571,13 @@ const FST={'Черновик':'neutral','Отправлена':'act','Подтв
 let catalogRows = [];
 let catalogMessage = '';
 let catalogCanOpenMap = false;
+let catalogBarcodeMatch = null;
 const catalogPageSize = 12;
 let catalogLimit = catalogPageSize;
 let requestCatalogAmounts = () => {};
 
 function matchingProducts() {
+  if (catalogBarcodeMatch) return catalogRows.filter(item => item.id === catalogBarcodeMatch);
   const query = normalizeChoice(document.getElementById('catalog-query').value);
   return catalogRows.filter(item => normalizeChoice(item.name).includes(query));
 }
@@ -584,6 +614,8 @@ let openCatalog = function () {
   renderProductCatalog();
 };
 document.getElementById('catalog-query').addEventListener('input', () => {
+  catalogBarcodeMatch = null;
+  if (catalogRows.length) catalogMessage = '';
   catalogLimit = catalogPageSize;
   document.querySelector('.catalog-results').scrollTop = 0;
   renderProductCatalog();
@@ -608,6 +640,7 @@ world.addEventListener('click',e=>{
   const id=a.dataset.id,act=a.dataset.act;
   switch(act){
     case 'login':doLogin();break;
+    case 'analytics-section':showAnalytics(a.dataset.section);break;
     case 'pick-wh':S.wh=+a.dataset.i;renderMap();go(7);break;
     case 'map-back':go(4);break;
     case 'map-tab':S.wh=+a.dataset.i;renderMap();break;
@@ -642,6 +675,7 @@ document.addEventListener('input',e=>{if(e.target.classList&&e.target.classList.
 /* RACK_SCENE */
 /* CHOICES */
 /* DASHBOARD_ADAPTER */
+/* ANALYTICS_ADAPTER */
 /* LIVE_ADAPTER */
 /* ================= СТАРТ ================= */
 renderOrders();renderMap();

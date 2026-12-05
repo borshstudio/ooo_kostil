@@ -110,6 +110,9 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
       final dashboard = await rootBundle.loadString(
         'assets/prototype/dashboard.js',
       );
+      final analytics = await rootBundle.loadString(
+        'assets/prototype/analytics.js',
+      );
       final rackScene = await rootBundle.loadString(
         'assets/prototype/rack_scene.js',
       );
@@ -142,6 +145,7 @@ window.chrome.webview.addEventListener('message', event => window.receiveWarehou
           .replaceFirst('/* RACK_SCENE */', rackScene)
           .replaceFirst('/* CHOICES */', choices)
           .replaceFirst('/* DASHBOARD_ADAPTER */', dashboard)
+          .replaceFirst('/* ANALYTICS_ADAPTER */', analytics)
           .replaceFirst(
             '/* LIVE_ADAPTER */',
             widget.useMock
@@ -298,6 +302,15 @@ $adapter
           for (final product in await api.products(data['query'] as String))
             {'id': product.id, 'name': product.name},
         ];
+      case 'productByBarcode':
+        final product = await api.productByBarcode(data['code'] as String);
+        return product == null
+            ? null
+            : {
+                'id': product.id,
+                'name': product.name,
+                'barcode': product.barcode,
+              };
       case 'stock':
         return [
           for (final location in await api.stock(data['productId'] as String))
@@ -310,7 +323,11 @@ $adapter
           for (final operation in await api.operations())
             {
               'type': operation.type.label,
+              'taskId': operation.taskId,
               'product': operation.productName,
+              'productId': operation.productId,
+              'employeeId': operation.employee?.id,
+              'employeeName': operation.employee?.label,
               'quantity': operation.quantity,
               'from': operation.from,
               'to': operation.to,
@@ -402,6 +419,9 @@ $adapter
     'from': task.from,
     'to': task.to,
     'status': task.isDone ? 'done' : 'active',
+    'employeeId': task.employee?.id,
+    'employeeName': task.employee?.label,
+    'startedAt': task.startedAt?.toUtc().toIso8601String(),
   };
 
   @override
