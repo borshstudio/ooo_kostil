@@ -89,6 +89,15 @@ void main() {
     },
   );
 
+  test('Parses the accusative form of one', () {
+    final task = parseVoiceTask(
+      'Отобрать одну клавиатуру из А один три',
+      _products,
+      _cells,
+    );
+    expect((task.quantity, task.from), (1, 'A-1-3'));
+  });
+
   test('Parses the documented demo command', () {
     final task = parseVoiceTask(
       'Переместить пять фильтров воздушных из А один три в Б один два',

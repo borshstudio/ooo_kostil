@@ -207,6 +207,25 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
   .content{overflow:auto}
 }
 
+
+:focus-visible{outline:2px solid var(--acc2);outline-offset:2px}
+.nav,.backlink,.zone-button{background:none;border:0;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.nav{width:100%;color:#cfcfd4}
+.zone-button{padding:0}
+.live-order-row{width:100%;color:var(--text);text-align:left}
+.map-and-stock{display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,28%);gap:12px;flex:1;min-height:0}
+.stock-panel{display:flex;min-height:0;flex-direction:column;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:16px}
+.stock-panel h3{margin:0}
+#stock-status{color:var(--mut);margin:8px 0}
+#stock-list{list-style:none;padding:3px;margin:0}
+#stock-list button,#stock-list li>div{display:flex;justify-content:space-between;gap:8px;width:100%;padding:8px;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:8px;text-align:left}
+#stock-list button{cursor:pointer}
+#stock-list button[aria-pressed=true]{border-color:var(--acc)}
+#stock-list li+li{margin-top:4px}
+@media(max-width:850px){
+  .map-and-stock{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(180px,1fr) auto}
+  .stock-panel{max-height:180px}
+}
 </style>
 </head>
 <body>
@@ -286,8 +305,8 @@ const S={active:1,wh:0,selS:null,selC:null,ordTab:'active',selOrder:null,nextOrd
 const NAV=[[3,'grid','Дашборд','dashboard'],[4,'wh','Склады','wh'],[5,'cart','Заказы','ord'],[6,'doc','Закупка','buy']];
 function shell(on,inner){
   return `<div class="shell"><aside class="side"><h3>Панель склада</h3>
-    ${NAV.map(([n,i,l,k])=>`<div class="nav ${k===on?'on':''}" data-nav="${n}">${ic(i)}<span>${l}</span></div>`).join('')}
-    <div class="others"><small>Прочее</small><div class="nav" data-nav="1">${ic('out')}<span>Выход</span></div></div>
+    ${NAV.map(([n,i,l,k])=>`<button type="button" class="nav ${k===on?'on':''}" data-nav="${n}" ${k===on?'aria-current="page"':''}>${ic(i)}<span>${l}</span></button>`).join('')}
+    <div class="others"><small>Прочее</small><button type="button" class="nav" data-nav="1">${ic('out')}<span>Выход</span></button></div>
   </aside><section class="content">${inner}</section></div>`;
 }
 const whOpts=sel=>WH_NAMES.map(n=>`<option ${n===sel?'selected':''}>${n}</option>`).join('');
@@ -326,12 +345,12 @@ const TPL={
 6:()=>shell('buy',`<div class="head"><div><h2>Формы для закупки</h2><p>Существующие формы закупки товаров</p></div>
   <button class="btn" data-act="form-new">${ic('plus')}Создать форму</button></div>
   <div class="scroll" id="formList" style="flex:1"></div>`),
-7:()=>shell('wh',`<div class="head"><div><div class="backlink" data-act="map-back">${ic('back')}Выбор склада</div><h2 id="mapTitle">Склад</h2></div><div class="tabs" id="mapTabs"></div></div>
+7:()=>shell('wh',`<div class="head"><div><button type="button" class="backlink" data-act="map-back">${ic('back')}Выбор склада</button><h2 id="mapTitle">Склад</h2></div><div class="tabs" id="mapTabs"></div></div>
   <div class="stats" id="mapStats"></div>
   <div class="maphead"><span id="mapSub"></span><div class="legend"><span><i style="background:#1e1e20;border:1px dashed #444"></i>Пусто</span><span><i style="background:#2a2a2d;box-shadow:inset 0 -3px #ff4d24"></i>Занято</span><span><i style="background:#ff4d24"></i>Выбранный сектор</span></div></div>
   <div class="maparea scroll"><div class="map" id="mapArea"></div></div>
   <div class="cellinfo" id="cellInfo"></div>`),
-8:()=>shell('ord',`<div class="head"><div><div class="backlink" data-act="ord-back">${ic('back')}К заказам</div><h2>Новый заказ</h2></div></div>
+8:()=>shell('ord',`<div class="head"><div><button type="button" class="backlink" data-act="ord-back">${ic('back')}К заказам</button><h2>Новый заказ</h2></div></div>
   <div class="formcard"><div class="grid2">
     <div><label class="fl">Клиент</label><input class="inp" id="no-client" placeholder="Название компании"></div>
     <div><label class="fl">Товар</label><input class="inp" id="no-product" placeholder="Наименование товара"></div>
@@ -340,7 +359,7 @@ const TPL={
     <div class="full"><label class="fl">Срок выполнения</label><input class="inp" id="no-due" type="date"></div>
     <div class="full"><label class="fl">Комментарий</label><textarea class="inp" id="no-comment" placeholder="Дополнительная информация"></textarea></div>
   </div><div class="formactions"><button class="btn" data-act="order-create">Создать заказ</button><button class="btn ghost" data-act="ord-back">Отмена</button></div></div>`),
-9:()=>shell('buy',`<div class="head"><div><div class="backlink" data-act="form-back">${ic('back')}К формам</div><h2>Шаблон закупки</h2></div></div>
+9:()=>shell('buy',`<div class="head"><div><button type="button" class="backlink" data-act="form-back">${ic('back')}К формам</button><h2>Шаблон закупки</h2></div></div>
   <div class="formcard"><div class="grid2">
     <div class="full"><label class="fl">Товар</label><input class="inp" id="nf-product" placeholder="Наименование товара"></div>
     <div><label class="fl">Количество</label><input class="inp" id="nf-qty" type="number" min="1" placeholder="0"></div>
@@ -370,6 +389,9 @@ function go(id) {
   document.getElementById('frame' + S.active).classList.remove('active');
   S.active = id;
   document.getElementById('frame' + id).classList.add('active');
+  const focus = body(id).querySelector('h2, #login');
+  if (focus?.matches('h2')) focus.tabIndex = -1;
+  focus?.focus({preventScroll:true});
 }
 
 function canPasteIntoField() {

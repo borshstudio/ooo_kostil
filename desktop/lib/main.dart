@@ -18,16 +18,19 @@ void main() {
   const useMock = bool.fromEnvironment('USE_MOCK');
   final environment = Platform.environment;
   final runtimeDemo = environment['WAREHOUSE_DEMO'];
-  final demo = runtimeDemo == null
-      ? buildDemo
-      : runtimeDemo.trim().toLowerCase() == 'true';
-  final initialUrl = environment['WAREHOUSE_API_URL'] ?? baseUrl;
+  final demo =
+      !Platform.isWindows &&
+      (runtimeDemo == null
+          ? buildDemo
+          : runtimeDemo.trim().toLowerCase() == 'true');
+  final initialUrl =
+      environment['WAREHOUSE_API_URL'] ?? environment['BASE_URL'] ?? baseUrl;
   runApp(
     WarehouseApp(
       api: demo ? DemoWarehouseApi() : null,
       isDemo: demo,
       initialUrl: initialUrl,
-      windowsPrototype: Platform.isWindows && (!demo || useMock),
+      windowsPrototype: Platform.isWindows,
       useMock: useMock,
     ),
   );
