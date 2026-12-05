@@ -6,6 +6,39 @@ import 'demo_warehouse.dart';
 import 'map_panel.dart';
 import 'warehouse.dart';
 import 'warehouse_design.dart';
+import 'warehouse_scanner.dart';
+
+class TaskExecutionProgress {
+  TaskExecutionProgress(this.task);
+
+  WarehouseTask task;
+  int quantity = 0;
+  String? productCode;
+  bool sourceChecked = false;
+  bool destinationChecked = false;
+
+  void clearProducts() {
+    quantity = 0;
+    productCode = null;
+    destinationChecked = false;
+  }
+
+  void reset(WarehouseTask current) {
+    task = current;
+    sourceChecked = false;
+    clearProducts();
+  }
+}
+
+enum _ScanStep {
+  source('Ячейка-источник', 'Сканировать QR ячейки-источника'),
+  products('Сканирование товаров', 'Сканировать товар'),
+  destination('Ячейка назначения', 'Сканировать QR ячейки назначения');
+
+  const _ScanStep(this.title, this.action);
+  final String title;
+  final String action;
+}
 
 class TaskPage extends StatefulWidget {
   const TaskPage({
@@ -13,9 +46,10 @@ class TaskPage extends StatefulWidget {
     required this.task,
     required this.warehouse,
     required this.pending,
+    required this.progress,
     required this.demo,
+    required this.startTask,
     this.onResolved,
-    this.onAccepted,
     this.showMap = false,
     this.returnLabel = 'К заданиям',
   });
@@ -23,9 +57,10 @@ class TaskPage extends StatefulWidget {
   final WarehouseTask task;
   final Warehouse warehouse;
   final Map<String, ConfirmationAttempt> pending;
+  final TaskExecutionProgress progress;
   final bool demo;
+  final Future<WarehouseTask> Function(WarehouseTask task) startTask;
   final ValueChanged<WarehouseTask?>? onResolved;
-  final VoidCallback? onAccepted;
   final bool showMap;
   final String returnLabel;
 
@@ -34,49 +69,145 @@ class TaskPage extends StatefulWidget {
 }
 
 class _TaskPageState extends State<TaskPage> {
-  late bool _accepted = widget.onAccepted == null;
   late WarehouseTask _task =
       widget.pending[widget.task.id]?.task ?? widget.task;
   ConfirmationAttempt? get _attempt => widget.pending[_task.id];
+  bool get _accepted => _task.assigned || _attempt != null;
 
-  late final _qty = TextEditingController(
-    text: (_attempt?.request.quantity ?? _task.plannedQty).toString(),
-  );
-  late String? _verifiedCode = _attempt?.request.code;
-  late String? _product = _verifiedCode == null ? null : _task.productName;
+  TaskExecutionProgress get _progress => widget.progress;
   bool _busy = false;
-  bool _pickAddressChecked = false;
-  bool _sourceScanned = false;
-  bool _destinationScanned = false;
   bool _cameraOpen = false;
+  bool _armed = false;
+  final _previewKey = GlobalKey();
   WarehouseTask? _completed;
   String? _unavailable;
   late String? _error = _attempt?.reconciliationError?.message;
   StockLocation? _alternative;
 
-  bool get _verifiedForConfirmation => switch (_task.type) {
-    TaskType.pick => _pickAddressChecked && _verifiedCode != null,
-    TaskType.putaway => _destinationScanned,
-    TaskType.move =>
-      _task.routeDestination != null && _sourceScanned && _destinationScanned,
+  List<_ScanStep> get _steps => switch (_task.type) {
+    TaskType.putaway => const [_ScanStep.products, _ScanStep.destination],
+    TaskType.move => const [
+      _ScanStep.source,
+      _ScanStep.products,
+      _ScanStep.destination,
+    ],
+    TaskType.pick => const [_ScanStep.source, _ScanStep.products],
   };
 
-  void _clearVerifiedAddresses() {
-    _pickAddressChecked = false;
-    _sourceScanned = false;
-    _destinationScanned = false;
-  }
+  bool _stepDone(_ScanStep step) => switch (step) {
+    _ScanStep.source => _progress.sourceChecked,
+    _ScanStep.products =>
+      _progress.quantity == _task.plannedQty && _progress.productCode != null,
+    _ScanStep.destination => _progress.destinationChecked,
+  };
 
-  Future<void> _scan(String code) async {
-    if (_busy || _attempt != null) return;
+  _ScanStep? get _currentStep =>
+      _steps.where((step) => !_stepDone(step)).firstOrNull;
+
+  String? _cellAddress(_ScanStep step) => switch (step) {
+    _ScanStep.source => _task.from,
+    _ScanStep.destination => _task.to,
+    _ScanStep.products => null,
+  };
+
+  Future<void> _accept() async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
-      _verifiedCode = null;
-      _product = null;
     });
     try {
-      final result = await widget.warehouse.scan(_task.id, code);
+      final started = await widget.startTask(_task);
+      if (!mounted) return;
+      setState(() {
+        if (!_task.matchesExecution(started)) _progress.reset(started);
+        _task = started;
+      });
+    } on WarehouseError catch (error) {
+      if (!mounted) return;
+      if (error.code == 'TASK_NOT_FOUND') {
+        _markUnavailable(error.message);
+      } else if (error.code == 'TASK_ALREADY_COMPLETED') {
+        await _readTaskAfterConflict(error);
+      } else {
+        setState(() => _error = error.message);
+      }
+    } on Object {
+      if (mounted) setState(() => _error = 'Не удалось принять задание.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _armCamera() {
+    final opening = !_cameraOpen;
+    setState(() {
+      _cameraOpen = true;
+      _armed = true;
+      _error = null;
+    });
+    if (opening) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_previewKey.currentContext case final preview?) {
+          Scrollable.ensureVisible(preview, alignment: .2);
+        }
+      });
+    }
+  }
+
+  void _closeCamera() {
+    _cameraOpen = false;
+    _armed = false;
+  }
+
+  void _onCapture(BarcodeCapture capture) {
+    if (!mounted ||
+        !_cameraOpen ||
+        !_armed ||
+        _busy ||
+        _attempt != null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final step = _currentStep;
+    if (step == null) return;
+    final codes = [
+      for (final barcode in capture.barcodes)
+        if (step == _ScanStep.products ||
+            barcode.format == BarcodeFormat.qrCode)
+          if (barcode.rawValue case final value? when value.isNotEmpty) value,
+    ];
+    if (codes.isEmpty) return;
+    setState(() => _armed = false);
+    if (codes.length > 1) {
+      setState(
+        () => _error = 'В кадре несколько этикеток. Наведите камеру на одну.',
+      );
+      return;
+    }
+    if (step == _ScanStep.products) {
+      _scanProduct(codes.single);
+    } else {
+      _scanCell(step, codes.single);
+    }
+  }
+
+  Future<void> _scanProduct(String code) async {
+    if (_busy ||
+        _attempt != null ||
+        _currentStep != _ScanStep.products ||
+        _progress.quantity >= _task.plannedQty) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _armed = false;
+      _error = null;
+    });
+    try {
+      final result = _task.type == TaskType.pick
+          ? await widget.warehouse.scan(_task.id, code)
+          : await widget.warehouse.productByBarcode(code);
       if (!mounted) return;
       if (result.id != _task.productId) {
         throw WarehouseError(
@@ -85,8 +216,9 @@ class _TaskPageState extends State<TaskPage> {
         );
       }
       setState(() {
-        _product = result.name;
-        _verifiedCode = code;
+        _progress.quantity++;
+        _progress.productCode = code;
+        if (_stepDone(_ScanStep.products)) _closeCamera();
       });
     } on WarehouseError catch (error) {
       if (!mounted) return;
@@ -106,49 +238,28 @@ class _TaskPageState extends State<TaskPage> {
     }
   }
 
-  Future<void> _openCamera() async {
-    if (_busy || _attempt != null || _cameraOpen) return;
-    setState(() {
-      _error = null;
-      _verifiedCode = null;
-      _product = null;
-    });
-    final code = await _readCamera();
-    if (mounted && code != null) await _scan(code);
-  }
-
-  Future<String?> _readCamera({String? cellAddress}) async {
-    if (_busy || _attempt != null || _cameraOpen) return null;
-    _cameraOpen = true;
-    try {
-      return await Navigator.of(context).push<String>(
-        MaterialPageRoute(builder: (_) => _ScanPage(cellAddress: cellAddress)),
-      );
-    } finally {
-      _cameraOpen = false;
-    }
-  }
-
-  Future<void> _scanCell({required bool source}) async {
-    final task = _task;
-    if (task.type == TaskType.move && !source && !_sourceScanned) return;
-    final expected = source ? task.from : task.to;
+  void _scanCell(_ScanStep step, String code) {
+    final expected = _cellAddress(step);
     if (expected == null || expected.isEmpty) return;
-    final code = await _readCamera(cellAddress: expected);
-    if (!mounted || code == null || task != _task) return;
     final matches = code.trim().toUpperCase() == expected.trim().toUpperCase();
     setState(() {
-      if (source) {
-        _sourceScanned = matches;
-        _destinationScanned = false;
-      } else {
-        _destinationScanned = matches;
+      if (!matches) {
+        _error = 'QR-код не совпадает. Нужна ячейка $expected.';
+        _closeCamera();
+        return;
       }
-      _error = matches ? null : 'QR-код не совпадает. Нужна ячейка $expected.';
+      if (step == _ScanStep.source) {
+        _progress.sourceChecked = true;
+      } else {
+        _progress.destinationChecked = true;
+      }
+      _error = null;
+      _closeCamera();
     });
   }
 
   void _openMap() {
+    if (_cameraOpen) setState(_closeCamera);
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) => Theme(
@@ -160,7 +271,7 @@ class _TaskPageState extends State<TaskPage> {
               child: MapPanel.forTask(
                 warehouse: widget.warehouse,
                 task: _task,
-                openTask: (_) async {
+                openTask: (_, _) async {
                   Navigator.of(context).pop();
                   return null;
                 },
@@ -177,24 +288,13 @@ class _TaskPageState extends State<TaskPage> {
     final task = _task;
     var attempt = _attempt;
     if (attempt == null) {
-      if (!_verifiedForConfirmation) return;
-      final quantity = int.tryParse(_qty.text, radix: 10);
-      if (quantity == null || quantity <= 0) {
-        setState(() => _error = 'Укажите положительное целое количество.');
-        return;
-      }
-      if (quantity > task.plannedQty) {
-        setState(
-          () => _error = 'Фактическое количество не может превышать план.',
-        );
-        return;
-      }
+      if (_currentStep != null || _task.routeDestination == null) return;
       final request = Confirmation(
         key: const Uuid().v4(),
-        quantity: quantity,
+        quantity: _progress.quantity,
         from: task.from,
         to: task.to,
-        code: _verifiedCode,
+        code: task.type == TaskType.pick ? _progress.productCode : null,
       );
       attempt = ConfirmationAttempt(task, request);
       widget.pending[task.id] = attempt;
@@ -260,11 +360,10 @@ class _TaskPageState extends State<TaskPage> {
     setState(() {
       _error = error.message;
       if (error.code == 'WRONG_PRODUCT' || error.code == 'UNKNOWN_CODE') {
-        _verifiedCode = null;
-        _product = null;
+        _progress.clearProducts();
       }
       if (error.code == 'INVALID_ADDRESS' || error.code == 'CELL_NOT_FOUND') {
-        _clearVerifiedAddresses();
+        _progress.reset(_task);
       }
     });
     if (error.code == 'INSUFFICIENT_STOCK' && _task.type == TaskType.pick) {
@@ -287,10 +386,7 @@ class _TaskPageState extends State<TaskPage> {
         widget.pending.remove(_task.id);
         setState(() {
           _task = latest;
-          _qty.text = latest.plannedQty.toString();
-          _verifiedCode = null;
-          _product = null;
-          _clearVerifiedAddresses();
+          _progress.reset(_task);
           _error =
               '${conflict.message} Задание открыто в 1С. Сверьте его данные заново.';
         });
@@ -315,13 +411,19 @@ class _TaskPageState extends State<TaskPage> {
 
   void _markDone(WarehouseTask task) {
     widget.pending.remove(task.id);
-    setState(() => _completed = task);
+    setState(() {
+      _closeCamera();
+      _completed = task;
+    });
     widget.onResolved?.call(task);
   }
 
   void _markUnavailable(String message) {
     widget.pending.remove(_task.id);
-    setState(() => _unavailable = message);
+    setState(() {
+      _closeCamera();
+      _unavailable = message;
+    });
     widget.onResolved?.call(null);
   }
 
@@ -340,12 +442,6 @@ class _TaskPageState extends State<TaskPage> {
   }
 
   @override
-  void dispose() {
-    _qty.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: Theme(
@@ -359,27 +455,48 @@ class _TaskPageState extends State<TaskPage> {
 
   Widget _details() {
     final task = _completed ?? _task;
+    return LayoutBuilder(
+      builder: (context, constraints) => Column(
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: constraints.maxHeight * 0.53,
+            ),
+            child: SingleChildScrollView(
+              primary: false,
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: _header(task),
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: _actions(task),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _header(WarehouseTask task) {
     final stage = task.done
         ? OrderStage.done
         : _accepted
         ? OrderStage.active
         : OrderStage.fresh;
-    final pending = _attempt != null;
-    final needsReconciliation = _attempt?.reconciliationError != null;
-    final isPick = task.type == TaskType.pick;
-    final locked = _busy || pending || _completed != null;
-    final canConfirm = !_busy && (pending || _verifiedForConfirmation);
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 15, 16, 20),
+    final fact =
+        task.actualQty ??
+        (_accepted ? _attempt?.request.quantity ?? _progress.quantity : null);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         WarehouseSurface(
           radius: 18,
-          padding: const EdgeInsets.all(16),
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF19191B), Color(0xFF111112)],
-          ),
+          padding: const EdgeInsets.all(14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -400,7 +517,7 @@ class _TaskPageState extends State<TaskPage> {
                   WarehouseBadge(stage),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 5),
               Text(
                 '${task.type.label} · ${task.productName}',
                 style: const TextStyle(color: wmsMuted),
@@ -408,7 +525,7 @@ class _TaskPageState extends State<TaskPage> {
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
         WarehouseSurface(
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 2),
           child: Column(
@@ -416,96 +533,224 @@ class _TaskPageState extends State<TaskPage> {
               _DetailRow('План', '${task.plannedQty} шт.'),
               if (task.from case final from?) _DetailRow('Откуда', from),
               if (task.to case final to?) _DetailRow('Куда', to),
-              _DetailRow(
-                'Номер задания',
-                task.id,
-                last: task.actualQty == null,
-              ),
-              if (task.actualQty case final actual?)
-                _DetailRow('Факт', '$actual шт.', last: true),
+              _DetailRow('Номер задания', task.id, last: fact == null),
+              if (fact != null) _DetailRow('Факт', '$fact шт.', last: true),
             ],
           ),
         ),
-        if (task.done)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_completed != null)
-                  Text(
-                    'Выполнено · ${task.actualQty} шт.',
-                    style: const TextStyle(color: wmsGreen, fontSize: 18),
-                  )
-                else
-                  const Text(
-                    'Заказ доступен только для просмотра',
-                    style: TextStyle(color: wmsMuted),
-                  ),
-                if (_error case final message?) Text(message),
-                const SizedBox(height: 12),
-                if (_completed == null)
-                  OutlinedButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Закрыть'),
-                  )
-                else
-                  FilledButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: Text(widget.returnLabel),
-                  ),
-              ],
-            ),
-          )
-        else if (_unavailable case final message?) ...[
-          const SizedBox(height: 12),
+      ],
+    );
+  }
+
+  List<Widget> _actions(WarehouseTask task) {
+    final pending = _attempt != null;
+    final needsReconciliation = _attempt?.reconciliationError != null;
+    final step = _currentStep;
+    if (task.done) {
+      return [
+        if (_completed != null)
           Text(
-            message,
-            style: TextStyle(color: warehouseTheme.colorScheme.error),
+            'Выполнено · ${task.actualQty} шт.',
+            style: const TextStyle(color: wmsGreen, fontSize: 18),
+          )
+        else
+          const Text(
+            'Заказ доступен только для просмотра',
+            style: TextStyle(color: wmsMuted),
           ),
-          const SizedBox(height: 12),
+        if (_error case final message?) Text(message),
+        const SizedBox(height: 12),
+        if (_completed == null)
+          OutlinedButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Закрыть'),
+          )
+        else
           FilledButton(
             onPressed: () => Navigator.pop(context),
             child: Text(widget.returnLabel),
           ),
-        ] else if (!_accepted) ...[
-          const SizedBox(height: 20),
-          FilledButton(
-            onPressed: () {
-              setState(() => _accepted = true);
-              widget.onAccepted?.call();
-            },
-            child: const Text('Принять заказ'),
+      ];
+    }
+    if (_unavailable case final message?) {
+      return [
+        _errorText(message),
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(widget.returnLabel),
+        ),
+      ];
+    }
+    if (!_accepted) {
+      return [
+        if (_error case final message?) _errorText(message),
+        FilledButton(
+          onPressed: _busy ? null : _accept,
+          child: Text(_busy ? 'Принимаем заказ…' : 'Принять заказ'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: const Text('Закрыть'),
+        ),
+      ];
+    }
+    return [
+      if (widget.showMap && !pending && task.routeDestination != null) ...[
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _openMap,
+          icon: const Icon(Icons.route_outlined),
+          label: const Text('Открыть карту'),
+        ),
+        const SizedBox(height: 10),
+      ],
+      if (!pending)
+        for (final (index, scanStep) in _steps.indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _stepCard(scanStep, index + 1, active: scanStep == step),
           ),
-          const SizedBox(height: 8),
-          OutlinedButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Закрыть'),
+      if ((pending || step == null) && _error != null) _errorText(_error!),
+      if (_alternative case final location?)
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text(
+            'Есть ${location.quantity} шт. в ${location.address}. Для смены адреса обратитесь к оператору.',
           ),
-        ] else ...[
-          const SizedBox(height: 12),
-          if (widget.showMap && !pending && task.routeDestination != null) ...[
-            OutlinedButton.icon(
-              onPressed: _busy ? null : _openMap,
-              icon: const Icon(Icons.route_outlined),
-              label: const Text('Открыть карту'),
+        ),
+      if (pending && !_busy)
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text(
+            needsReconciliation ? 'Сначала проверьте состояние задания в 1С.' : 'Итог пока неизвестен. Повторите отправку, чтобы получить результат.',
+          ),
+        ),
+      const SizedBox(height: 8),
+      FilledButton(
+        onPressed:
+            !_busy &&
+                (pending || (step == null && task.routeDestination != null))
+            ? _confirm
+            : null,
+        child: Text(
+          _busy && pending
+              ? 'Выполняется…'
+              : needsReconciliation
+              ? 'Проверить состояние'
+              : pending
+              ? 'Повторить отправку'
+              : 'Подтвердить операцию',
+        ),
+      ),
+    ];
+  }
+
+  Widget _errorText(String message) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 7),
+    child: Text(
+      message,
+      style: TextStyle(color: warehouseTheme.colorScheme.error),
+    ),
+  );
+
+  Widget _stepCard(_ScanStep step, int number, {required bool active}) {
+    final done = _stepDone(step);
+    final address = _cellAddress(step);
+    final isProduct = step == _ScanStep.products;
+    final color = done
+        ? wmsGreen
+        : active
+        ? wmsAccent
+        : wmsMuted;
+    return WarehouseSurface(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 12,
+                backgroundColor: color.withValues(alpha: .13),
+                foregroundColor: color,
+                child: done
+                    ? Icon(Icons.check, color: color, size: 15)
+                    : Text('$number'),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  step.title,
+                  style: TextStyle(color: color, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          if (isProduct)
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Text(
+                'Отсканировано ${_progress.quantity} из ${_task.plannedQty}',
+                style: const TextStyle(color: wmsMuted),
+              ),
+            )
+          else if (address != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Text(
+                done ? 'Сверено · $address' : address,
+                style: TextStyle(color: color),
+              ),
             ),
+          if (active) ...[
+            if (_error case final message?) _errorText(message),
             const SizedBox(height: 8),
-          ],
-          if (isPick) ...[
-            OutlinedButton.icon(
-              onPressed: locked ? null : _openCamera,
-              icon: const Icon(Icons.qr_code_scanner),
-              label: Text(
-                _product == null ? 'Сканировать товар' : 'Сканировать снова',
+            if (_cameraOpen) ...[
+              KeyedSubtree(
+                key: _previewKey,
+                child: WarehouseScanner(
+                  cellQr: !isProduct,
+                  onDetect: _onCapture,
+                ),
               ),
-            ),
-            if (_product case final product?)
+              const SizedBox(height: 8),
               Text(
-                'Код проверен · $product',
-                style: const TextStyle(color: wmsGreen),
+                _busy
+                    ? 'Сверяем штрихкод…'
+                    : _armed
+                    ? isProduct
+                          ? 'Наведите камеру на один штрихкод товара'
+                          : 'Наведите камеру на QR-код ячейки $address'
+                    : _error != null
+                    ? 'Подготовьте этикетку к повторному сканированию'
+                    : 'Уберите отсканированный товар и подготовьте следующий',
+                style: const TextStyle(color: wmsMuted),
               ),
-            if (widget.demo && !pending)
+              if (!_armed && !_busy)
+                OutlinedButton(
+                  onPressed: _armCamera,
+                  child: Text(
+                    _error == null
+                        ? 'Следующая единица'
+                        : 'Повторить сканирование',
+                  ),
+                ),
+              TextButton(
+                onPressed: _busy ? null : () => setState(_closeCamera),
+                child: const Text('Закрыть камеру'),
+              ),
+            ] else
+              OutlinedButton.icon(
+                onPressed:
+                    !_busy &&
+                        (isProduct || (address != null && address.isNotEmpty))
+                    ? _armCamera
+                    : null,
+                icon: const Icon(Icons.qr_code_scanner),
+                label: Text(step.action),
+              ),
+            if (isProduct && widget.demo)
               ExpansionTile(
                 key: const ValueKey('demo-scan-codes'),
                 tilePadding: EdgeInsets.zero,
@@ -515,121 +760,21 @@ class _TaskPageState extends State<TaskPage> {
                     spacing: 8,
                     children: [
                       for (final (label, code) in DemoWarehouse.testCodes(
-                        task.productId,
+                        _task.productId,
                       ))
                         TextButton(
-                          onPressed: locked ? null : () => _scan(code),
+                          onPressed: _busy ? null : () => _scanProduct(code),
                           child: Text(label),
                         ),
                     ],
                   ),
                 ],
               ),
-            const SizedBox(height: 12),
           ],
-          if (!pending && !isPick) ...[
-            if (task.type == TaskType.move)
-              _cellScanButton(
-                'Сканировать QR ячейки-источника',
-                address: task.from,
-                checked: _sourceScanned,
-                enabled: !locked,
-                source: true,
-              ),
-            _cellScanButton(
-              'Сканировать QR ячейки назначения',
-              address: task.to,
-              checked: _destinationScanned,
-              enabled:
-                  !locked && (task.type == TaskType.putaway || _sourceScanned),
-              source: false,
-            ),
-          ],
-          TextField(
-            controller: _qty,
-            enabled: !locked,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Фактическое количество',
-              suffixText: 'шт.',
-            ),
-          ),
-          if (!pending && isPick)
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _pickAddressChecked,
-              onChanged: locked
-                  ? null
-                  : (value) => setState(() => _pickAddressChecked = value!),
-              title: const Text('Адрес сверен'),
-              controlAffinity: ListTileControlAffinity.leading,
-            ),
-          if (_error case final error?)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                error,
-                style: TextStyle(color: warehouseTheme.colorScheme.error),
-              ),
-            ),
-          if (_alternative case final location?)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                'Есть ${location.quantity} шт. в ${location.address}. '
-                'Для смены адреса обратитесь к оператору.',
-              ),
-            ),
-          if (pending && !_busy)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                needsReconciliation
-                    ? 'Сначала проверьте состояние задания в 1С.'
-                    : 'Итог пока неизвестен. Повторите отправку, чтобы получить результат.',
-              ),
-            ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: canConfirm ? _confirm : null,
-            child: Text(
-              _busy
-                  ? 'Выполняется…'
-                  : needsReconciliation
-                  ? 'Проверить состояние'
-                  : pending
-                  ? 'Повторить отправку'
-                  : 'Подтвердить операцию',
-            ),
-          ),
         ],
-      ],
+      ),
     );
   }
-
-  Widget _cellScanButton(
-    String label, {
-    required String? address,
-    required bool checked,
-    required bool enabled,
-    required bool source,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        OutlinedButton.icon(
-          onPressed: enabled && address != null && address.isNotEmpty
-              ? () => _scanCell(source: source)
-              : null,
-          icon: const Icon(Icons.qr_code_scanner),
-          label: Text(label),
-        ),
-        if (checked)
-          Text('Сверено · $address', style: const TextStyle(color: wmsGreen)),
-      ],
-    ),
-  );
 }
 
 class _DetailRow extends StatelessWidget {
@@ -643,7 +788,7 @@ class _DetailRow extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     children: [
       Padding(
-        padding: const EdgeInsets.symmetric(vertical: 11),
+        padding: const EdgeInsets.symmetric(vertical: 7),
         child: Row(
           children: [
             Expanded(
@@ -664,164 +809,4 @@ class _DetailRow extends StatelessWidget {
       if (!last) const Divider(),
     ],
   );
-}
-
-class _ScanPage extends StatefulWidget {
-  const _ScanPage({this.cellAddress});
-
-  final String? cellAddress;
-
-  @override
-  State<_ScanPage> createState() => _ScanPageState();
-}
-
-class _ScanPageState extends State<_ScanPage> {
-  bool _handled = false;
-
-  @override
-  Widget build(BuildContext context) => Theme(
-    data: warehouseTheme,
-    child: Scaffold(
-      appBar: warehouseAppBar('Сканер кодов'),
-      body: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(13, 16, 13, 18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(6, 0, 6, 12),
-                child: Text(
-                  widget.cellAddress == null
-                      ? 'Наведите камеру на QR-код или штрихкод товара'
-                      : 'Наведите камеру на QR-код ячейки ${widget.cellAddress}',
-                  style: const TextStyle(color: wmsMuted),
-                ),
-              ),
-              Expanded(
-                child: WarehouseSurface(
-                  radius: 25,
-                  padding: EdgeInsets.zero,
-                  child: MobileScanner(
-                    placeholderBuilder: (context) =>
-                        const Center(child: CircularProgressIndicator()),
-                    errorBuilder: (context, error) => Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(
-                          error.errorCode ==
-                                  MobileScannerErrorCode.permissionDenied
-                              ? 'Разрешите доступ к камере в настройках Android.'
-                              : 'Камера недоступна. Закройте экран и попробуйте снова.',
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    ),
-                    overlayBuilder: (context, constraints) =>
-                        const IgnorePointer(
-                          child: CustomPaint(
-                            painter: _ScanFrame(),
-                            child: SizedBox.expand(),
-                          ),
-                        ),
-                    onDetect: (capture) {
-                      if (_handled ||
-                          ModalRoute.of(context)?.isCurrent != true) {
-                        return;
-                      }
-                      for (final barcode in capture.barcodes) {
-                        if (widget.cellAddress != null &&
-                            barcode.format != BarcodeFormat.qrCode) {
-                          continue;
-                        }
-                        final value = barcode.rawValue;
-                        if (value != null && value.isNotEmpty) {
-                          _handled = true;
-                          Navigator.pop(context, value);
-                          break;
-                        }
-                      }
-                    },
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Код проверяется после считывания',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: wmsMuted),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Отмена'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-class _ScanFrame extends CustomPainter {
-  const _ScanFrame();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final width = size.width * 0.68;
-    final height = (size.height * 0.49).clamp(0.0, width).toDouble();
-    final frame = Rect.fromCenter(
-      center: size.center(Offset.zero),
-      width: width,
-      height: height,
-    );
-    final shade = Path()
-      ..fillType = PathFillType.evenOdd
-      ..addRect(Offset.zero & size)
-      ..addRRect(RRect.fromRectAndRadius(frame, const Radius.circular(15)));
-    canvas.drawPath(shade, Paint()..color = const Color(0x730B0B0C));
-
-    final corner = (height / 3).clamp(0.0, 39.0).toDouble();
-    final radius = corner / 3;
-    final stroke = Paint()
-      ..color = wmsOrange
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4
-      ..strokeCap = StrokeCap.round;
-    final mark = Path()
-      ..moveTo(0, corner)
-      ..lineTo(0, radius)
-      ..quadraticBezierTo(0, 0, radius, 0)
-      ..lineTo(corner, 0);
-    for (final (point, dx, dy) in [
-      (frame.topLeft, 1.0, 1.0),
-      (frame.topRight, -1.0, 1.0),
-      (frame.bottomLeft, 1.0, -1.0),
-      (frame.bottomRight, -1.0, -1.0),
-    ]) {
-      canvas.save();
-      canvas.translate(point.dx, point.dy);
-      canvas.scale(dx, dy);
-      canvas.drawPath(mark, stroke);
-      canvas.restore();
-    }
-
-    final line = Rect.fromCenter(
-      center: frame.center,
-      width: width * .9,
-      height: 2,
-    );
-    canvas.drawRect(
-      line,
-      Paint()
-        ..shader = const LinearGradient(
-          colors: [Colors.transparent, wmsAccent, Colors.transparent],
-        ).createShader(line),
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _ScanFrame oldDelegate) => false;
 }

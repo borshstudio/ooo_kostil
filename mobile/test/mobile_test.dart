@@ -13,11 +13,17 @@ import 'package:sklad_mobile/warehouse_api.dart';
 import 'package:sklad_mobile/warehouse_scene.dart';
 
 import 'cell_scan_test_helper.dart';
+import 'shift_test_helper.dart';
 
 void main() {
-  testWidgets('map and voice return to the selected order list', (
+  testWidgets('navigation, quick actions and profile enforce the shift', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     Future<void> tap(Finder target) async {
       await tester.tap(target);
       await tester.pumpAndSettle();
@@ -28,28 +34,121 @@ void main() {
     final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
     expect(
       bar.destinations.cast<NavigationDestination>().map((item) => item.label),
-      ['Активные', 'Новые', 'Карта'],
+      ['Активные', 'Новые', '', 'Карта', 'Профиль'],
     );
-    expect(find.byTooltip('Выполненные'), findsOneWidget);
-    await tap(find.text('Активные'));
+    expect(bar.labelBehavior, NavigationDestinationLabelBehavior.alwaysShow);
+    await tap(find.text('Размещение · №1'));
+    expect(find.text('Детали заказа'), findsNothing);
+    expect(find.text('Начать смену'), findsOneWidget);
 
-    Future<void> checkScreen(Finder entry, String title) async {
-      await tap(entry);
+    const channel = MethodChannel('sklad_mobile/operator');
+    final dialCalls = <MethodCall>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      dialCalls.add(call);
+      return null;
+    });
+    await tapWorkspaceIcon(tester, 'Связь с оператором');
+    await tester.enterText(find.byType(TextFormField), '+7 (999) 123-45-67');
+    await tap(find.text('Открыть телефон'));
+    expect(dialCalls.single.method, 'dial');
+    expect(dialCalls.single.arguments, '+79991234567');
+
+    await startTestShift(tester);
+    await tapWorkspaceIcon(tester, 'Активные');
+
+    Future<void> checkScreen(
+      String title, {
+      required bool hasNavigation,
+    }) async {
       expect(find.text(title), findsOneWidget);
-      expect(find.byType(NavigationBar), findsNothing);
+      expect(
+        find.byType(NavigationBar),
+        hasNavigation ? findsOneWidget : findsNothing,
+      );
       await tap(find.byType(BackButton));
       expect(find.text('Активные заказы'), findsOneWidget);
       expect(find.text('Открыть деморежим'), findsNothing);
     }
 
-    await checkScreen(find.text('Карта'), 'Карта склада');
-    await checkScreen(find.byTooltip('Голос'), 'Голосовой запрос');
-    await checkScreen(find.byTooltip('Выполненные'), 'Выполненные');
+    await tapWorkspaceIcon(tester, 'Карта');
+    await checkScreen('Карта склада', hasNavigation: true);
+    await showTestVoice(tester);
+    await checkScreen('Голосовой запрос', hasNavigation: false);
 
-    await tap(find.text('Карта'));
+    await tapWorkspaceIcon(tester, 'Карта');
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('Активные заказы'), findsOneWidget);
+
+    await tapWorkspaceIcon(tester, 'Профиль');
+    expect(find.text('demo'), findsOneWidget);
+    expect(find.widgetWithText(CircleAvatar, 'D'), findsOneWidget);
+    expect(find.text('Статистика склада'), findsOneWidget);
+    expect(find.text('Количество заказов'), findsOneWidget);
+    expect(find.text('Обработано единиц товара'), findsOneWidget);
+    expect(find.text('Выполненные заказы'), findsOneWidget);
+    expect(find.text('Выйти из аккаунта'), findsOneWidget);
+    await withTestCamera(tester, () async {
+      await tapWorkspaceIcon(tester, 'Быстрые действия');
+      await tapWorkspaceIcon(tester, 'Отсканировать товар');
+      expect(
+        find.widgetWithText(AppBar, 'Отсканировать товар'),
+        findsOneWidget,
+      );
+      await tap(find.byType(BackButton));
+    });
+    await tapWorkspaceIcon(tester, 'Быстрые действия');
+    await tap(find.text('Закончить смену'));
+    expect(find.text('Точно хотите закончить смену?'), findsOneWidget);
+    await tap(find.text('Отмена'));
+    expect(find.text('Закончить смену'), findsOneWidget);
+    await tap(find.text('Закончить смену'));
+    await tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Закончить смену'),
+      ),
+    );
+    expect(find.text('Начать смену'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Смена не начата'), findsOneWidget);
+    await tap(find.text('Выйти из аккаунта'));
+    expect(find.text('Открыть деморежим'), findsOneWidget);
+  });
+
+  testWidgets('horizontal swipes visit the four tabs and skip quick actions', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const WarehouseApp());
+    await tester.tap(find.text('Открыть деморежим'));
+    await tester.pumpAndSettle();
+
+    Future<void> swipe(double dx, String title, int destination) async {
+      await tester.drag(find.byType(PageView), Offset(dx, 0));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, title), findsOneWidget);
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        destination,
+      );
+      expect(find.text('Начать смену'), findsNothing);
+    }
+
+    await swipe(300, 'Активные заказы', 0);
+    await swipe(-300, 'Новые заказы', 1);
+    await swipe(-300, 'Карта склада', 3);
+    await swipe(-300, 'Профиль', 4);
+    await swipe(300, 'Карта склада', 3);
+    await swipe(300, 'Новые заказы', 1);
+    await tapWorkspaceIcon(tester, 'Быстрые действия');
+    expect(find.text('Начать смену'), findsOneWidget);
   });
 
   testWidgets(
@@ -59,7 +158,9 @@ void main() {
       const synthesis = MethodChannel('flutter_tts');
       final messenger = tester.binding.defaultBinaryMessenger;
       final audioRequests = <MethodCall>[];
+      final speechRequests = <String>[];
       messenger.setMockMethodCallHandler(speech, (call) async {
+        speechRequests.add(call.method);
         if (call.method == 'locales') return ['ru-RU:Русский'];
         return true;
       });
@@ -75,8 +176,15 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('Сказать адрес'));
+      final press = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey('hold-to-talk'))),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(speechRequests, contains('listen'));
+      expect(speechRequests, isNot(contains('stop')));
+      await press.up();
       await tester.pump();
+      expect(speechRequests, contains('stop'));
       final result = const StandardMethodCodec().encodeMethodCall(
         MethodCall(
           'textRecognition',
@@ -208,13 +316,14 @@ void main() {
 
       await tester.pumpWidget(const WarehouseApp());
       await tap('Открыть деморежим');
+      await startTestShift(tester);
       await tap('Размещение · №1');
       expect(find.text('Новый'), findsOneWidget);
       await tap('Принять заказ');
       expect(find.text('В работе'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tap('Активные');
+      await tapWorkspaceIcon(tester, 'Активные');
       await tap('Размещение · №1');
       expect(find.byType(CheckboxListTile), findsNothing);
       expect(canConfirm(), isFalse);
@@ -225,6 +334,17 @@ void main() {
       expect(scene().route.path.first, scene().layout.restArea);
       expect(find.text('По данным 1С ячейка пуста.'), findsNothing);
       await tap('Перейти к размещению');
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text(scanDestinationLabel), findsNothing);
+      await scanProductUnits(tester, 1, repeatFrame: true);
+      expect(find.text('Заказ №1'), findsOneWidget);
+      expect(find.text('Отсканировано 1 из 10'), findsOneWidget);
+      expect(find.text(scanDestinationLabel), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tap('Размещение · №1');
+      expect(find.text('Отсканировано 1 из 10'), findsOneWidget);
+      await scanProductUnits(tester, 9);
       await scanCellQr(
         tester,
         scanDestinationLabel,
@@ -238,31 +358,19 @@ void main() {
       expect(find.text('Выполнено · 10 шт.'), findsOneWidget);
       await tap('К заданиям');
 
-      await tester.tap(find.byTooltip('Выполненные'));
-      await tester.pumpAndSettle();
+      await tapWorkspaceIcon(tester, 'Профиль');
       await tap('Размещение · №1');
       expect(find.text('Заказ доступен только для просмотра'), findsOneWidget);
       expect(find.text('Подтвердить операцию'), findsNothing);
       await tap('Закрыть');
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      await tap('Новые');
+      await tapWorkspaceIcon(tester, 'Новые');
       await tap('Перемещение · №2');
       await tap('Принять заказ');
       expect(find.byType(CheckboxListTile), findsNothing);
-      expect(
-        tester
-            .widget<OutlinedButton>(
-              find.ancestor(
-                of: find.text(scanDestinationLabel),
-                matching: find.byWidgetPredicate(
-                  (widget) => widget is OutlinedButton,
-                ),
-              ),
-            )
-            .onPressed,
-        isNull,
-      );
+      expect(find.text(scanDestinationLabel), findsNothing);
+      expect(find.text('Сканировать товар'), findsNothing);
       await scanCellQr(tester, scanSourceLabel, 'A-1-2');
       expect(find.textContaining('Нужна ячейка A-1-1'), findsOneWidget);
       expect(canConfirm(), isFalse);
@@ -277,6 +385,7 @@ void main() {
       expect(scene().nextAddress, 'A-1-2');
       await tap('Перейти к перемещению');
       expect(find.text('Сверено · A-1-1'), findsOneWidget);
+      await scanProductUnits(tester, 4);
       await scanCellQr(tester, scanDestinationLabel, 'A-1-1');
       expect(find.textContaining('Нужна ячейка A-1-2'), findsOneWidget);
       expect(canConfirm(), isFalse);
@@ -292,12 +401,12 @@ void main() {
       expect(scene().nextAddress, 'A-1-2');
       expect(scene().route.path.first, scene().layout.restArea);
       await tap('Перейти к отбору');
+      await scanCellQr(tester, scanSourceLabel, 'A-1-2');
       await tap('Тестовые коды');
       await tap('Неизвестный');
       expect(find.textContaining('не найдена'), findsOneWidget);
       await tap('Другой товар');
       expect(find.textContaining('другой товар:'), findsOneWidget);
-      await tap('Адрес сверен');
       expect(
         tester
             .widget<FilledButton>(
@@ -308,7 +417,7 @@ void main() {
       );
       await tap('Верный');
       await tap('Другой товар');
-      expect(find.textContaining('Код проверен'), findsNothing);
+      expect(find.text('Отсканировано 1 из 3'), findsOneWidget);
       expect(
         tester
             .widget<FilledButton>(
@@ -317,23 +426,22 @@ void main() {
             .onPressed,
         isNull,
       );
+      await tap('Верный');
       await tap('Верный');
       await tap('Подтвердить операцию');
       await tap('К заданиям');
 
       await tap('Отбор · №4');
       await tap('Принять заказ');
-      await tap('Тестовые коды');
-      await tap('Верный');
-      await tap('Адрес сверен');
+      await scanCellQr(tester, scanSourceLabel, 'A-1-2');
+      await scanProductUnits(tester, 2);
       await tap('Подтвердить операцию');
       expect(find.textContaining('Доступно: 1 шт.'), findsOneWidget);
       expect(find.textContaining('Есть 6 шт. в A-1-1'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('Голос'));
-      await tester.pumpAndSettle();
+      await showTestVoice(tester);
       final address = find.byType(TextField);
       await tester.enterText(address, 'А-1-1');
       await tester.tap(find.byTooltip('Найти ячейку'));
@@ -358,6 +466,7 @@ void main() {
 
     final requests = <http.Request>[];
     var completed = false;
+    var started = false;
     const task = {
       'id': 't1',
       'type': 'PICK',
@@ -374,11 +483,14 @@ void main() {
       username: 'worker',
       password: 'test',
       client: MockClient((request) async {
-        expect(request.url.path, startsWith('/warehouse/hs/wms/'));
+        expectSync(request.url.path, startsWith('/warehouse/hs/wms/'));
+        if (request.url.pathSegments.last == 'start') started = true;
+        final current = {...task, 'employeeId': started ? 'worker-1' : null};
         final response = switch (request.url.pathSegments.last) {
-          'tasks' => completed ? [] : [task],
+          'tasks' => completed ? [] : [current],
+          'start' => current,
           'scan' => {'productId': 'p1', 'productName': 'Товар 1'},
-          'confirm' => {...task, 'status': 'DONE', 'actualQty': 3},
+          'confirm' => {...current, 'status': 'DONE', 'actualQty': 3},
           _ => throw StateError('Unexpected URL'),
         };
         if (request.url.pathSegments.last == 'confirm') {
@@ -394,16 +506,13 @@ void main() {
       MaterialApp(home: Workbench(warehouse: warehouse, demo: true)),
     );
     await tester.pumpAndSettle();
+    await startTestShift(tester);
     await tester.tap(find.text('Отбор · №t1'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Принять заказ'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Тестовые коды'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Верный'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Адрес сверен'));
-    await tester.pumpAndSettle();
+    await scanCellQr(tester, scanSourceLabel, task['from'] as String);
+    await scanProductUnits(tester, 3);
     final confirm = find.text('Подтвердить операцию');
     await tester.ensureVisible(confirm);
     await tester.tap(confirm);
@@ -416,7 +525,7 @@ void main() {
     await tester.tap(find.text('Повторить отправку'));
     await tester.pumpAndSettle();
     expect(find.text('1С отклонила логин или пароль.'), findsOneWidget);
-    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+    expect(find.byType(TextField), findsNothing);
     await tester.tap(find.text('Повторить отправку'));
     await tester.pumpAndSettle();
     expect(find.text('Выполнено · 3 шт.'), findsOneWidget);
