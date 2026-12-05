@@ -291,7 +291,7 @@ class _WorkbenchState extends State<Workbench> {
   final _pending = <String, ConfirmationAttempt>{};
   final _taskProgress = <String, TaskExecutionProgress>{};
   final _resolved = <String>{};
-  final _started = <String>{};
+  final _startingRouteTasks = <String>{};
   final _justCompleted = <String, WarehouseTask>{};
   List<WarehouseTask> _tasks = [];
   List<WarehouseTask>? _history;
@@ -399,6 +399,18 @@ class _WorkbenchState extends State<Workbench> {
     }
   }
 
+  Future<WarehouseTask> _startTask(WarehouseTask task) async {
+    final started = await widget.warehouse.start(task.id);
+    if (!mounted) return started;
+    setState(() {
+      final tasks = {for (final item in _tasks) item.id: item};
+      tasks[started.id] = started;
+      _tasks = tasks.values.toList();
+      _taskRevision++;
+    });
+    return started;
+  }
+
   Future<WarehouseTask?> _open(
     WarehouseTask task, {
     bool fromRoute = false,
@@ -408,22 +420,34 @@ class _WorkbenchState extends State<Workbench> {
       await _showQuickActions();
       return null;
     }
+    final original = task;
+    if (fromRoute && !task.assigned && !_pending.containsKey(task.id)) {
+      if (!_startingRouteTasks.add(task.id)) return null;
+      try {
+        task = await _startTask(task);
+      } on WarehouseError catch (error) {
+        if (mounted) {
+          _notice(error.message);
+          await _reload();
+        }
+        return null;
+      } finally {
+        _startingRouteTasks.remove(original.id);
+      }
+    }
+    if (!mounted) return null;
     WarehouseTask? completed;
-    final fresh =
-        !task.done &&
-        !fromRoute &&
-        !_started.contains(task.id) &&
-        !_pending.containsKey(task.id);
     final savedProgress = _taskProgress[task.id];
     final progress =
         savedProgress != null && savedProgress.task.matchesExecution(task)
         ? savedProgress
         : TaskExecutionProgress(task);
     if (!task.done) _taskProgress[task.id] = progress;
-    if (sourceScanned && task.type == TaskType.pick) {
+    if (sourceScanned &&
+        task.type == TaskType.pick &&
+        original.matchesExecution(task)) {
       progress.sourceChecked = true;
     }
-    if (fromRoute) setState(() => _started.add(task.id));
     await Navigator.push<void>(
       context,
       MaterialPageRoute(
@@ -433,9 +457,7 @@ class _WorkbenchState extends State<Workbench> {
           pending: _pending,
           progress: progress,
           demo: widget.demo,
-          onAccepted: fresh
-              ? () => setState(() => _started.add(task.id))
-              : null,
+          startTask: _startTask,
           showMap: !fromRoute,
           onResolved: (result) {
             completed = result;
@@ -443,7 +465,6 @@ class _WorkbenchState extends State<Workbench> {
             setState(() {
               _resolved.add(task.id);
               _taskProgress.remove(task.id);
-              _started.remove(task.id);
               _tasks = _tasks.where((item) => item.id != task.id).toList();
               _taskRevision++;
               if (result != null) {
@@ -550,68 +571,45 @@ class _WorkbenchState extends State<Workbench> {
       !task.done &&
       task.plannedQty > 0 &&
       (task.to?.isNotEmpty ?? false) &&
-      !_started.contains(task.id) &&
+      !task.assigned &&
       !_resolved.contains(task.id) &&
       !_pending.containsKey(task.id);
 
-  Future<List<WarehouseTask>> _newPlacements() async {
+  Future<List<WarehouseTask>> _readOpenTasks() async {
     await _reload();
     if (!mounted) return const [];
     if (_error case final message?) {
       throw WarehouseError('TASK_LIST_FAILED', message);
     }
-    return _tasks.where(_isNewPlacement).toList();
+    return _tasks;
   }
 
   Future<List<WarehouseTask>> _findPlacements(String code) async {
-    final tasks = await _newPlacements();
-    for (final (index, task) in tasks.indexed) {
-      String productId;
-      try {
-        productId = (await widget.warehouse.scan(task.id, code)).id;
-      } on WarehouseError catch (error) {
-        switch (error.code) {
-          case 'WRONG_PRODUCT' when error.productId != null:
-            // The scan response identifies the catalog item even on a mismatch.
-            productId = error.productId!;
-          case 'TASK_NOT_FOUND' || 'TASK_ALREADY_COMPLETED':
-            continue;
-          case 'UNKNOWN_CODE':
-            return const [];
-          case 'INVALID_TYPE':
-            throw const WarehouseError(
-              'INVALID_TYPE',
-              'Для поиска по штрихкоду обновите публикацию 1С.',
-            );
-          default:
-            rethrow;
-        }
-      }
-      return tasks
-          .skip(index)
-          .where((task) => task.productId == productId)
-          .toList();
-    }
-    return const [];
+    final product = await widget.warehouse.productByBarcode(code);
+    if (!mounted) return const [];
+    final tasks = await _readOpenTasks();
+    return tasks
+        .where((task) => _isNewPlacement(task) && task.productId == product.id)
+        .toList();
   }
 
   Future<WarehouseTask?> _checkPlacement(
     WarehouseTask selected,
     String code,
   ) async {
-    final current = (await _newPlacements())
+    final current = (await _readOpenTasks())
         .where(selected.matchesExecution)
         .firstOrNull;
-    if (current == null) return null;
+    if (current == null || _pending.containsKey(current.id)) return null;
     try {
-      final product = await widget.warehouse.scan(current.id, code);
-      return product.id == current.productId ? current : null;
+      final product = await widget.warehouse.productByBarcode(code);
+      if (!mounted || product.id != current.productId) return null;
+      return await _startTask(current);
     } on WarehouseError catch (error) {
       if (const {
         'TASK_NOT_FOUND',
         'TASK_ALREADY_COMPLETED',
         'UNKNOWN_CODE',
-        'WRONG_PRODUCT',
       }.contains(error.code)) {
         return null;
       }
@@ -631,16 +629,11 @@ class _WorkbenchState extends State<Workbench> {
     );
     if (!mounted || scanned == null || !_shiftActive) return;
     final (:task, :code) = scanned;
-    if (!_isNewPlacement(task)) {
-      _notice('Задание уже недоступно. Отсканируйте товар снова.');
-      return;
-    }
-    setState(() {
+    if (code != null) {
       _taskProgress[task.id] = TaskExecutionProgress(task)
         ..quantity = 1
         ..productCode = code;
-      _started.add(task.id);
-    });
+    }
     _goToTab(_WorkbenchTab.active);
     await _open(task);
   }
@@ -764,7 +757,8 @@ class _WorkbenchState extends State<Workbench> {
                         tasks: tasks.values
                             .where(
                               (task) =>
-                                  _started.contains(task.id) ==
+                                  (task.assigned ||
+                                      _pending.containsKey(task.id)) ==
                                   (stage == OrderStage.active),
                             )
                             .toList(),

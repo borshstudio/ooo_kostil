@@ -58,6 +58,27 @@ class WarehouseApi implements Warehouse {
           .toList();
 
   @override
+  Future<Product> productByBarcode(String code) async {
+    final barcode = code.trim();
+    final response = await _request(['products'], query: {'barcode': barcode});
+    if (response
+        case [
+          {
+            'id': final String id,
+            'name': final String name,
+            'barcode': final String returned,
+          },
+        ]
+        when returned == barcode && barcode.isNotEmpty) {
+      return (id: id, name: name);
+    }
+    throw const WarehouseError(
+      'INVALID_BARCODE_RESPONSE',
+      '1С не вернула товар по штрихкоду. Проверьте версию публикации.',
+    );
+  }
+
+  @override
   Future<List<WarehouseTask>> openTasks() => _tasks(done: false);
 
   @override
@@ -66,6 +87,23 @@ class WarehouseApi implements Warehouse {
   @override
   Future<WarehouseTask?> task(String id) async =>
       (await _tasks()).where((task) => task.id == id).firstOrNull;
+
+  @override
+  Future<WarehouseTask> start(String id) async {
+    final json = await _request(['tasks', id, 'start'], body: const {});
+    try {
+      final task = WarehouseTask.fromJson(json as Map<String, dynamic>);
+      if (task.done || !task.assigned || task.id != id) {
+        throw const FormatException();
+      }
+      return task;
+    } on Object {
+      throw const WarehouseError(
+        'INVALID_RESPONSE',
+        '1С не подтвердила назначение задания. Обновите список или повторите принятие.',
+      );
+    }
+  }
 
   Future<List<WarehouseTask>> _tasks({bool? done}) async {
     final response = await _request([
@@ -269,7 +307,8 @@ class WarehouseApi implements Warehouse {
         'Недостаточно товара в ${details['address'] ?? 'ячейке'}. '
             'Доступно: ${details['availableQuantity'] ?? '—'} шт.',
       'CELL_NOT_FOUND' => 'Такой ячейки нет на складе.',
-      'TASK_NOT_FOUND' => 'Задание не найдено.',
+      'TASK_NOT_FOUND' =>
+        'Задание больше недоступно. Его мог взять другой кладовщик.',
       'TASK_ALREADY_COMPLETED' => 'Задание уже выполнено.',
       'KEY_REUSED' => 'Сервер обнаружил конфликт ключа подтверждения.',
       'INVALID_QUANTITY' =>

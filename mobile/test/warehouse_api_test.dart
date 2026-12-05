@@ -54,6 +54,81 @@ void main() {
     },
   );
 
+  test(
+    'looks up the exact barcode and starts a task with the assigned employee',
+    () async {
+      final api = WarehouseApi(
+        Uri.parse(base),
+        username: 'worker',
+        password: 'test',
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/products')) {
+            expect(request.method, 'GET');
+            expect(request.url.queryParameters, {'barcode': '00123'});
+            return http.Response(
+              '[{"id":"p1","name":"Bearing","barcode":"00123"}]',
+              200,
+            );
+          }
+          expect(request.method, 'POST');
+          expect(request.url, Uri.parse('$base/tasks/t1/start'));
+          expect(jsonDecode(request.body), isEmpty);
+          return http.Response(
+            jsonEncode({
+              'id': 't1',
+              'status': 'OPEN',
+              'type': 'MOVE',
+              'productId': 'p1',
+              'productName': 'Bearing',
+              'plannedQty': 1,
+              'from': 'A-1-1',
+              'to': 'A-1-2',
+              'employeeId': 'worker-1',
+              'employeeFirstName': 'Ivan',
+              'employeeLastName': 'Petrov',
+            }),
+            200,
+          );
+        }),
+      );
+      addTearDown(api.close);
+      expect(await api.productByBarcode(' 00123 '), (
+        id: 'p1',
+        name: 'Bearing',
+      ));
+      final task = await api.start('t1');
+      expect(task.assigned, isTrue);
+      expect(task.employeeId, 'worker-1');
+      expect(task.employeeFirstName, 'Ivan');
+      expect(task.employeeLastName, 'Petrov');
+    },
+  );
+
+  test(
+    'a legacy catalog response cannot be mistaken for a barcode match',
+    () async {
+      final api = WarehouseApi(
+        Uri.parse(base),
+        username: 'worker',
+        password: 'test',
+        client: MockClient(
+          (_) async => http.Response('[{"id":"p1","name":"Bearing"}]', 200),
+        ),
+      );
+      addTearDown(api.close);
+      await expectLater(
+        api.productByBarcode('00123'),
+        throwsA(
+          isA<WarehouseError>().having(
+            (error) => error.code,
+            'code',
+            'INVALID_BARCODE_RESPONSE',
+          ),
+        ),
+      );
+    },
+  );
+
   test('loads completed tasks with the DONE filter and the confirmed quantity', () async {
     final api = WarehouseApi(
       Uri.parse(base),

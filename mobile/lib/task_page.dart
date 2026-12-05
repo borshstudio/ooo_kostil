@@ -48,8 +48,8 @@ class TaskPage extends StatefulWidget {
     required this.pending,
     required this.progress,
     required this.demo,
+    required this.startTask,
     this.onResolved,
-    this.onAccepted,
     this.showMap = false,
     this.returnLabel = 'К заданиям',
   });
@@ -59,8 +59,8 @@ class TaskPage extends StatefulWidget {
   final Map<String, ConfirmationAttempt> pending;
   final TaskExecutionProgress progress;
   final bool demo;
+  final Future<WarehouseTask> Function(WarehouseTask task) startTask;
   final ValueChanged<WarehouseTask?>? onResolved;
-  final VoidCallback? onAccepted;
   final bool showMap;
   final String returnLabel;
 
@@ -69,10 +69,10 @@ class TaskPage extends StatefulWidget {
 }
 
 class _TaskPageState extends State<TaskPage> {
-  late bool _accepted = widget.onAccepted == null;
   late WarehouseTask _task =
       widget.pending[widget.task.id]?.task ?? widget.task;
   ConfirmationAttempt? get _attempt => widget.pending[_task.id];
+  bool get _accepted => _task.assigned || _attempt != null;
 
   TaskExecutionProgress get _progress => widget.progress;
   bool _busy = false;
@@ -109,6 +109,35 @@ class _TaskPageState extends State<TaskPage> {
     _ScanStep.destination => _task.to,
     _ScanStep.products => null,
   };
+
+  Future<void> _accept() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final started = await widget.startTask(_task);
+      if (!mounted) return;
+      setState(() {
+        if (!_task.matchesExecution(started)) _progress.reset(started);
+        _task = started;
+      });
+    } on WarehouseError catch (error) {
+      if (!mounted) return;
+      if (error.code == 'TASK_NOT_FOUND') {
+        _markUnavailable(error.message);
+      } else if (error.code == 'TASK_ALREADY_COMPLETED') {
+        await _readTaskAfterConflict(error);
+      } else {
+        setState(() => _error = error.message);
+      }
+    } on Object {
+      if (mounted) setState(() => _error = 'Не удалось принять задание.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   void _armCamera() {
     final opening = !_cameraOpen;
@@ -176,7 +205,9 @@ class _TaskPageState extends State<TaskPage> {
       _error = null;
     });
     try {
-      final result = await widget.warehouse.scan(_task.id, code);
+      final result = _task.type == TaskType.pick
+          ? await widget.warehouse.scan(_task.id, code)
+          : await widget.warehouse.productByBarcode(code);
       if (!mounted) return;
       if (result.id != _task.productId) {
         throw WarehouseError(
@@ -196,12 +227,7 @@ class _TaskPageState extends State<TaskPage> {
       } else if (error.code == 'TASK_ALREADY_COMPLETED') {
         await _readTaskAfterConflict(error);
       } else {
-        setState(
-          () => _error =
-              error.code == 'INVALID_TYPE' && _task.type != TaskType.pick
-              ? 'Для сканирования в этом задании обновите публикацию 1С.'
-              : error.message,
-        );
+        setState(() => _error = error.message);
       }
     } on Object {
       if (mounted) {
@@ -268,7 +294,7 @@ class _TaskPageState extends State<TaskPage> {
         quantity: _progress.quantity,
         from: task.from,
         to: task.to,
-        code: _progress.productCode,
+        code: task.type == TaskType.pick ? _progress.productCode : null,
       );
       attempt = ConfirmationAttempt(task, request);
       widget.pending[task.id] = attempt;
@@ -558,16 +584,14 @@ class _TaskPageState extends State<TaskPage> {
     }
     if (!_accepted) {
       return [
+        if (_error case final message?) _errorText(message),
         FilledButton(
-          onPressed: () {
-            setState(() => _accepted = true);
-            widget.onAccepted?.call();
-          },
-          child: const Text('Принять заказ'),
+          onPressed: _busy ? null : _accept,
+          child: Text(_busy ? 'Принимаем заказ…' : 'Принять заказ'),
         ),
         const SizedBox(height: 8),
         OutlinedButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: _busy ? null : () => Navigator.pop(context),
           child: const Text('Закрыть'),
         ),
       ];

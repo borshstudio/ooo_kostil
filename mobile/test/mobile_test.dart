@@ -466,6 +466,7 @@ void main() {
 
     final requests = <http.Request>[];
     var completed = false;
+    var started = false;
     const task = {
       'id': 't1',
       'type': 'PICK',
@@ -483,10 +484,13 @@ void main() {
       password: 'test',
       client: MockClient((request) async {
         expectSync(request.url.path, startsWith('/warehouse/hs/wms/'));
+        if (request.url.pathSegments.last == 'start') started = true;
+        final current = {...task, 'employeeId': started ? 'worker-1' : null};
         final response = switch (request.url.pathSegments.last) {
-          'tasks' => completed ? [] : [task],
+          'tasks' => completed ? [] : [current],
+          'start' => current,
           'scan' => {'productId': 'p1', 'productName': 'Товар 1'},
-          'confirm' => {...task, 'status': 'DONE', 'actualQty': 3},
+          'confirm' => {...current, 'status': 'DONE', 'actualQty': 3},
           _ => throw StateError('Unexpected URL'),
         };
         if (request.url.pathSegments.last == 'confirm') {

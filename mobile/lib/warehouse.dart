@@ -18,6 +18,9 @@ class WarehouseTask {
     this.from,
     this.to,
     this.done = false,
+    this.employeeId,
+    this.employeeFirstName,
+    this.employeeLastName,
   });
 
   factory WarehouseTask.fromJson(Map<String, dynamic> json) => WarehouseTask(
@@ -29,6 +32,9 @@ class WarehouseTask {
     actualQty: json['actualQty'] as int?,
     from: json['from'] as String?,
     to: json['to'] as String?,
+    employeeId: json['employeeId'] as String?,
+    employeeFirstName: json['employeeFirstName'] as String?,
+    employeeLastName: json['employeeLastName'] as String?,
     done: switch (json['status']) {
       'OPEN' => false,
       'DONE' => true,
@@ -45,6 +51,11 @@ class WarehouseTask {
   final String? from;
   final String? to;
   final bool done;
+  final String? employeeId;
+  final String? employeeFirstName;
+  final String? employeeLastName;
+
+  bool get assigned => employeeId != null;
 
   bool matchesExecution(WarehouseTask other) =>
       id == other.id &&
@@ -123,9 +134,11 @@ class WarehouseError implements Exception {
 
 abstract interface class Warehouse {
   Future<List<Product>> products();
+  Future<Product> productByBarcode(String code);
   Future<List<WarehouseTask>> openTasks();
   Future<List<WarehouseTask>> completedTasks();
   Future<WarehouseTask?> task(String id);
+  Future<WarehouseTask> start(String id);
   Future<List<MapCell>> mapCells();
   Future<Product> scan(String taskId, String code);
   Future<WarehouseTask> confirm(String taskId, Confirmation request);

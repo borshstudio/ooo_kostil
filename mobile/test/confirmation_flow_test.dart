@@ -20,6 +20,7 @@ const openTask = {
   'actualQty': null,
   'from': null,
   'to': 'A-1-2',
+  'employeeId': 'worker-1',
 };
 
 http.Response jsonResponse(Object body, [int status = 200]) =>
@@ -34,10 +35,12 @@ Future<void> showTasks(
     username: 'worker',
     password: 'test',
     client: MockClient((request) {
-      if (request.url.path.endsWith('/scan')) {
-        expectSync(jsonDecode(request.body), {'code': '00123'});
+      if (request.url.path.endsWith('/products')) {
+        expectSync(request.url.queryParameters, {'barcode': '00123'});
         return Future.value(
-          jsonResponse({'productId': 'p1', 'productName': 'Товар 1'}),
+          jsonResponse([
+            {'id': 'p1', 'name': 'Товар 1', 'barcode': '00123'},
+          ]),
         );
       }
       return respond(request);
@@ -48,6 +51,7 @@ Future<void> showTasks(
   );
   await tester.pumpAndSettle();
   await startTestShift(tester);
+  await tapWorkspaceIcon(tester, 'Активные');
 }
 
 Future<void> tap(WidgetTester tester, String label) async {
@@ -63,6 +67,38 @@ Future<void> tap(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets(
+    'a task assigned by 1C is active and a competing claim blocks scans',
+    (tester) async {
+      final free = {...openTask, 'id': 'free', 'employeeId': null};
+      final requests = <String>[];
+      var taken = false;
+      await showTasks(tester, (request) async {
+        if (request.method == 'POST') {
+          requests.add(request.url.pathSegments.last);
+          expectSync(request.url.path, endsWith('/tasks/free/start'));
+          taken = true;
+          return jsonResponse({'code': 'TASK_NOT_FOUND'}, 404);
+        }
+        return jsonResponse([openTask, if (!taken) free]);
+      });
+      expect(find.text('Размещение · №t1'), findsOneWidget);
+      expect(find.text('Размещение · №free'), findsNothing);
+      await tapWorkspaceIcon(tester, 'Новые');
+      expect(find.text('Размещение · №t1'), findsNothing);
+      await tap(tester, 'Размещение · №free');
+      await tap(tester, 'Принять заказ');
+      expect(
+        find.textContaining('Его мог взять другой кладовщик'),
+        findsOneWidget,
+      );
+      expect(find.text('Сканировать товар'), findsNothing);
+      await tap(tester, 'К заданиям');
+      expect(find.text('Размещение · №free'), findsNothing);
+      expect(requests, ['start']);
+    },
+  );
+
   testWidgets(
     'an already completed confirmation reads and displays the actual result',
     (tester) async {
@@ -162,7 +198,6 @@ void main() {
         'actualQty': 4,
         'from': null,
         'to': 'A-1-3',
-        'code': '00123',
       });
     },
   );
@@ -187,7 +222,7 @@ void main() {
       await scanProductUnits(tester, 2);
       await scanCellQr(tester, scanDestinationLabel, 'A-1-2');
       await tap(tester, 'Подтвердить операцию');
-      expect(find.text('Задание не найдено.'), findsOneWidget);
+      expect(find.textContaining('Задание больше недоступно.'), findsOneWidget);
       await tap(tester, 'К заданиям');
       expect(find.text('Размещение · №t1'), findsNothing);
       expect(confirmations, 1);

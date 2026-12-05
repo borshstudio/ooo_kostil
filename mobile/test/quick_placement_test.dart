@@ -75,7 +75,9 @@ void main() {
     'the quick scanner lets the worker choose among current matching placements',
     (tester) async {
       var changed = false;
-      final scans = <String>[];
+      var assigned = false;
+      final mutations = <String>[];
+      final lookups = <String>[];
       Map<String, Object?> task(
         String id,
         String product,
@@ -90,6 +92,7 @@ void main() {
         'plannedQty': 1,
         'from': type == 'MOVE' ? 'B-1-1' : null,
         'to': address,
+        'employeeId': id == '3' && assigned ? 'worker-1' : null,
       };
       final warehouse = WarehouseApi(
         Uri.parse('https://warehouse.test/hs/wms/'),
@@ -107,12 +110,21 @@ void main() {
               task('4', 'p2', 'B-1-2', type: 'MOVE'),
             ]);
           }
-          expectSync(jsonDecode(request.body), {'code': '2000000000022'});
-          scans.add(path);
-          const product = {'productId': 'p2', 'productName': 'Коробка'};
-          return path.endsWith('/1/scan')
-              ? response({...product, 'code': 'WRONG_PRODUCT'}, 409)
-              : response(product);
+          if (path == '/hs/wms/products') {
+            expectSync(request.method, 'GET');
+            final barcode = request.url.queryParameters['barcode'];
+            expectSync(barcode, '2000000000022');
+            lookups.add(barcode!);
+            return response([
+              {'id': 'p2', 'name': 'Коробка', 'barcode': barcode},
+            ]);
+          }
+          mutations.add(path);
+          expectSync(request.method, 'POST');
+          expectSync(path, '/hs/wms/tasks/3/start');
+          expectSync(jsonDecode(request.body), isEmpty);
+          assigned = true;
+          return response(task('3', 'p2', 'A-1-4'));
         }),
       );
       await tester.pumpWidget(
@@ -127,6 +139,7 @@ void main() {
         expect(find.text('Размещение · №2'), findsOneWidget);
         expect(find.text('Размещение · №3'), findsOneWidget);
         expect(find.text('Перемещение · №4'), findsNothing);
+        expect(mutations, isEmpty);
 
         changed = true;
         await tester.tap(find.text('Приступить').first);
@@ -141,7 +154,8 @@ void main() {
         expect(find.text('Заказ №3'), findsOneWidget);
         expect(find.text('Отсканировано 1 из 1'), findsOneWidget);
         expect(find.text(scanDestinationLabel), findsOneWidget);
-        expect(scans, ['/hs/wms/tasks/1/scan', '/hs/wms/tasks/3/scan']);
+        expect(lookups, ['2000000000022', '2000000000022']);
+        expect(mutations, ['/hs/wms/tasks/3/start']);
       });
     },
   );
