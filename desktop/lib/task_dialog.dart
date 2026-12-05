@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import 'operator_placement.dart';
 import 'placement_planner.dart';
+import 'voice_task.dart';
+import 'voice_task_dialog.dart';
 import 'warehouse.dart';
 import 'warehouse_api.dart';
 
@@ -27,10 +29,10 @@ class TaskDialog extends StatefulWidget {
 }
 
 class _TaskDialogState extends State<TaskDialog> {
-  final _form = GlobalKey<FormState>();
+  var _form = GlobalKey<FormState>();
   final _quantity = TextEditingController();
-  final _sourceField = GlobalKey<FormFieldState<String>>();
-  final _destinationField = GlobalKey<FormFieldState<String>>();
+  var _sourceField = GlobalKey<FormFieldState<String>>();
+  var _destinationField = GlobalKey<FormFieldState<String>>();
   OperationType _type = OperationType.putaway;
   String? _productId;
   String? _from;
@@ -82,6 +84,28 @@ class _TaskDialogState extends State<TaskDialog> {
             : 'Не удалось получить подтверждение от сервера.';
       });
     }
+  }
+
+  Future<void> _fillByVoice(List<Product> products) async {
+    final voice = await showDialog<VoiceTask>(
+      context: context,
+      builder: (_) => VoiceTaskDialog(products: products, cells: widget.cells),
+    );
+    if (!mounted || voice == null) return;
+    setState(() {
+      _type = voice.type;
+      _productId = voice.productId;
+      _quantity.text = voice.quantity.toString();
+      _from = voice.from ?? (_type.requiresFrom ? widget.address : null);
+      _to =
+          voice.to ?? (_type == OperationType.putaway ? widget.address : null);
+      if (_type == OperationType.move && _from == _to) _from = null;
+      _error = null;
+      _form = GlobalKey<FormState>();
+      _sourceField = GlobalKey<FormFieldState<String>>();
+      _destinationField = GlobalKey<FormFieldState<String>>();
+      _updateStock();
+    });
   }
 
   void _updateStock() {
@@ -215,6 +239,17 @@ class _TaskDialogState extends State<TaskDialog> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: _sending || _submissionUncertain
+                            ? null
+                            : () => _fillByVoice(products),
+                        icon: const Icon(Icons.mic_none),
+                        label: const Text('Заполнить голосом'),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     DropdownButtonFormField<OperationType>(
                       initialValue: _type,
                       decoration: const InputDecoration(labelText: 'Операция'),
