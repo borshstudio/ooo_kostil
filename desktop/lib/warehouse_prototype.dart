@@ -10,7 +10,6 @@ import 'operator_placement.dart';
 import 'voice_task.dart';
 import 'warehouse.dart';
 import 'warehouse_api.dart';
-import 'warehouse_simulation_screen.dart';
 import 'windows_clipboard_history.dart';
 
 /// Sends scroll deltas and their WebView-local target to the browser bridge.
@@ -106,6 +105,9 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
       final dashboard = await rootBundle.loadString(
         'assets/prototype/dashboard.js',
       );
+      final styles = await rootBundle.loadString(
+        'packages/ui_kit/warehouse.css',
+      );
       final font = await rootBundle.load('assets/fonts/Inter.ttf');
       final inter = base64Encode(
         font.buffer.asUint8List(font.offsetInBytes, font.lengthInBytes),
@@ -117,6 +119,7 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
       if (!mounted) return;
       _messages = _webView.webMessage.listen(_handleMessage);
       final html = template
+          .replaceFirst('/* WAREHOUSE_STYLES */', styles)
           .replaceFirst('/* LOCAL_FONT */', '''
 @font-face {
   font-family: Inter;
@@ -150,11 +153,13 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
     final Map<dynamic, dynamic> data = raw;
     Object? result;
     String? error;
+    String? errorCode;
     var uncertain = false;
     try {
       result = await _dispatch(data);
     } on WarehouseApiException catch (exception) {
       error = exception.message;
+      errorCode = exception.code;
       uncertain = exception is TaskSubmissionUncertain;
     } catch (_) {
       error = 'Не удалось выполнить действие.';
@@ -165,6 +170,7 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
         jsonEncode({
           'id': id,
           if (error == null) 'result': result else 'error': error,
+          'code': ?errorCode,
           if (uncertain) 'uncertain': true,
         }),
       );
@@ -209,8 +215,9 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
         _api?.close();
         _api = null;
         return null;
-      case 'simulation':
-        WarehouseSimulationScreen.open(context);
+      case 'copyTaskId':
+        final taskId = data['taskId'] as String;
+        await Clipboard.setData(ClipboardData(text: taskId));
         return null;
     }
     final api = _api;
@@ -221,7 +228,11 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
       case 'cell':
         return [
           for (final item in await api.cellItems(data['address'] as String))
-            {'name': item.productName, 'quantity': item.quantity},
+            {
+              'productId': item.productId,
+              'name': item.productName,
+              'quantity': item.quantity,
+            },
         ];
       case 'products':
         return [
@@ -286,7 +297,8 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
           'missed': advice.plan.missed,
         };
       case 'createTask':
-        final task = await api.createTask(
+        final task = await createCheckedOperatorTask(
+          api,
           TaskDraft(
             type: OperationType.parse(data['type'] as String),
             productId: data['productId'] as String,

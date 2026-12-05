@@ -7,7 +7,6 @@ import 'task_dialog.dart';
 import 'warehouse.dart';
 import 'warehouse_api.dart';
 import 'warehouse_map.dart';
-import 'warehouse_simulation_screen.dart';
 import 'warehouse_theme.dart';
 
 class OperatorScreen extends StatefulWidget {
@@ -491,11 +490,6 @@ class _OperatorScreenState extends State<OperatorScreen> {
             child: Icon(Icons.science_outlined, color: amber, size: 18),
           ),
         const SizedBox(width: 8),
-        IconButton(
-          tooltip: 'Виртуальный склад',
-          onPressed: () => WarehouseSimulationScreen.open(context),
-          icon: const Icon(Icons.science_outlined),
-        ),
         IconButton(
           tooltip: 'Обновить данные',
           onPressed: _refreshing ? null : _refresh,

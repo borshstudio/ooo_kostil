@@ -170,8 +170,8 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   function refresh(nextMessage = '') {
     message = nextMessage;
     options = [...select.options].filter(option => option.value && !option.disabled)
-      .map(({value, textContent: label}) => {
-        const key = normalize(label);
+      .map(({value, textContent: label, dataset}) => {
+        const key = normalize(dataset.search ?? label);
         return {value, label, key, tokens:key.split(' ')};
       });
     if (shown()) render();
@@ -201,6 +201,10 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   });
   trigger.addEventListener('input', () => {
     filtering = true;
+    if (select.value) {
+      select.value = '';
+      select.dispatchEvent(new Event('change', {bubbles:true}));
+    }
     if (shown()) render();
     else open();
   });
@@ -244,7 +248,7 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   document.addEventListener('scroll', event => {
     if (shown() && !popup.contains(event.target)) position();
   }, true);
-  select.addEventListener('change', sync);
+  select.addEventListener('change', () => { if (!filtering) sync(); });
   refresh();
   return {trigger, refresh, sync};
 }

@@ -9,6 +9,7 @@ const operationNames = ['Размещение', 'Перемещение', 'От�
 const dash = id => document.getElementById('dashboard-' + id);
 const pct = (value, total) => total ? Math.round(100 * value / total) : 0;
 const dateTime = new Intl.DateTimeFormat('ru-RU', {dateStyle:'short', timeStyle:'short'});
+const formatCount = new Intl.NumberFormat('ru-RU').format;
 
 function dashBar(label, amount, total, value = amount) {
   return `<div class="dashline"><span>${esc(label)}</span><div class="pbar" aria-hidden="true">
@@ -67,10 +68,13 @@ function renderDashboard() {
     ? `<p class="dashsmall">Проведено операций: <b>${inPeriod.length}</b> · количество по операциям: <b>${inPeriod.reduce((sum,o)=>sum+o.quantity,0)} шт.</b></p>`
     : '';
   dash('operations').innerHTML = inPeriod?.length
-    ? inPeriod.map(op => `<div class="dashrecord">
-        <span class="mut">${dateTime.format(new Date(op.completedAt))}</span><b>${esc(op.type)}</b>
-        <span>${esc(op.product)}</span><span class="mut">${esc([op.from,op.to].filter(Boolean).join(' → '))}</span>
-        <span>${op.quantity} шт.</span></div>`).join('')
+    ? `<table class="journal-table"><thead><tr>
+        <th scope="col">Дата и время</th><th scope="col">Операция</th><th scope="col">Товар</th>
+        <th scope="col">Маршрут</th><th class="numeric" scope="col">Количество</th>
+      </tr></thead><tbody>${inPeriod.map(op => `<tr>
+        <td class="mut">${dateTime.format(new Date(op.completedAt))}</td><td><b>${esc(op.type)}</b></td>
+        <td>${esc(op.product)}</td><td class="mut">${esc([op.from,op.to].filter(Boolean).join(' → '))}</td>
+        <td class="numeric">${formatCount(op.quantity)} шт.</td></tr>`).join('')}</tbody></table>`
     : dashEmpty(inPeriod ? 'За выбранный период операций нет.' : 'Ожидание журнала 1С…');
 }
 

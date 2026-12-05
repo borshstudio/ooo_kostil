@@ -9,6 +9,92 @@ import 'package:smart_warehouse_desktop/warehouse.dart';
 import 'package:smart_warehouse_desktop/warehouse_api.dart';
 
 void main() {
+  test('Оператор проверяет свежий остаток источника до POST задания', () async {
+    final requests = <String>[];
+    var available = 4;
+    var stockUnavailable = false;
+    final api = HttpWarehouseApi(
+      Uri.parse('https://warehouse.example/hs/wms'),
+      username: 'operator',
+      password: 'fixture-password',
+      client: MockClient((request) async {
+        requests.add('${request.method} ${request.url.path}');
+        if (request.method == 'GET') {
+          expect(request.url.queryParameters['productId'], 'p1');
+          return stockUnavailable
+              ? http.Response('Unavailable', 503)
+              : http.Response(
+                  jsonEncode([
+                    {'address': 'A-1-2', 'quantity': 20},
+                    if (available > 0)
+                      {'address': 'A-1-1', 'quantity': available},
+                  ]),
+                  200,
+                );
+        }
+        final response = jsonEncode({
+          ...jsonDecode(request.body) as Map<String, dynamic>,
+          'id': 't1',
+          'status': 'OPEN',
+          'productName': 'Фильтр',
+          'actualQty': null,
+        });
+        return http.Response.bytes(utf8.encode(response), 201);
+      }),
+    );
+    addTearDown(api.close);
+
+    const pick = TaskDraft(
+      type: OperationType.pick,
+      productId: 'p1',
+      quantity: 5,
+      from: 'A-1-1',
+    );
+    const move = TaskDraft(
+      type: OperationType.move,
+      productId: 'p1',
+      quantity: 5,
+      from: 'A-1-1',
+      to: 'A-1-2',
+    );
+    Matcher errorCode(String code) => throwsA(
+      isA<WarehouseApiException>().having((error) => error.code, 'code', code),
+    );
+
+    await expectLater(
+      createCheckedOperatorTask(api, pick),
+      errorCode('SOURCE_INSUFFICIENT_STOCK'),
+    );
+    available = 0;
+    await expectLater(
+      createCheckedOperatorTask(api, move),
+      errorCode('SOURCE_NO_STOCK'),
+    );
+    stockUnavailable = true;
+    await expectLater(
+      createCheckedOperatorTask(api, pick),
+      errorCode('SOURCE_STOCK_UNAVAILABLE'),
+    );
+    expect(requests, List.filled(3, 'GET /hs/wms/stock'));
+
+    stockUnavailable = false;
+    available = 5;
+    final task = await createCheckedOperatorTask(api, move);
+    expect(task.plannedQuantity, 5);
+    expect(requests.skip(3), ['GET /hs/wms/stock', 'POST /hs/wms/tasks']);
+
+    await createCheckedOperatorTask(
+      api,
+      const TaskDraft(
+        type: OperationType.putaway,
+        productId: 'p1',
+        quantity: 8,
+        to: 'A-1-2',
+      ),
+    );
+    expect(requests.skip(5), ['POST /hs/wms/tasks']);
+  });
+
   test(
     'Чтение различает сбой TLS, потерю сети, тайм-аут, HTML и неожиданный JSON',
     () async {
