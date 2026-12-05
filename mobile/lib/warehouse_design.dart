@@ -69,7 +69,7 @@ final warehouseTheme = ThemeData(
     ),
   ),
   navigationBarTheme: NavigationBarThemeData(
-    height: 62,
+    height: 72,
     backgroundColor: Color(0xFF101011),
     indicatorColor: Color(0xFF38211B),
     surfaceTintColor: Colors.transparent,

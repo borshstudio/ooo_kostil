@@ -9,6 +9,7 @@ class TaskList extends StatelessWidget {
     required this.stage,
     required this.tasks,
     required this.demo,
+    required this.shiftActive,
     required this.loading,
     required this.error,
     required this.pending,
@@ -19,6 +20,7 @@ class TaskList extends StatelessWidget {
   final OrderStage stage;
   final List<WarehouseTask> tasks;
   final bool demo;
+  final bool shiftActive;
   final bool loading;
   final String? error;
   final Map<String, ConfirmationAttempt> pending;
@@ -38,7 +40,7 @@ class TaskList extends StatelessWidget {
           final task = tasks[index - 1];
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: _TaskCard(
+            child: WarehouseTaskCard(
               task: task,
               stage: stage,
               pending: pending.containsKey(task.id),
@@ -66,6 +68,14 @@ class TaskList extends StatelessWidget {
               ],
             ),
             if (loading) const LinearProgressIndicator(),
+            if (!shiftActive)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'Нажмите «+», чтобы начать смену.',
+                  style: TextStyle(color: wmsMuted),
+                ),
+              ),
             if (error case final message?)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
@@ -94,8 +104,9 @@ class TaskList extends StatelessWidget {
   );
 }
 
-class _TaskCard extends StatelessWidget {
-  const _TaskCard({
+class WarehouseTaskCard extends StatelessWidget {
+  const WarehouseTaskCard({
+    super.key,
     required this.task,
     required this.stage,
     required this.pending,

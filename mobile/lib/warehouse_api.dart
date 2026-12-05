@@ -250,6 +250,7 @@ class WarehouseApi implements Warehouse {
             : 'HTTP_${response.statusCode}',
     };
     final serverMessage = details['message'];
+    final productId = details['productId'];
     final message = switch (code) {
       'UNKNOWN_CODE' => 'Этикетка не найдена в справочнике товаров.',
       'WRONG_PRODUCT' =>
@@ -281,6 +282,7 @@ class WarehouseApi implements Warehouse {
     throw WarehouseError(
       code,
       message,
+      productId: productId is String ? productId : null,
       uncertain:
           key != null &&
           (response.statusCode >= 500 ||

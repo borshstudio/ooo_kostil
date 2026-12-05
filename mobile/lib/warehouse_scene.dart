@@ -20,6 +20,9 @@ _Vertex _point(num x, num y, [num z = 0]) =>
 _Vertex _center(GridPoint tile, [double height = 0]) =>
     _point(tile.x + 0.5, tile.y + 0.5, height);
 
+Matrix4 initialWarehouseOrientation() =>
+    Matrix4.rotationX(atan2(0.64, 0.77))..rotateZ(-pi / 14);
+
 /// Orthographic view of the same layout and path as the 2D plan.
 class WarehouseScenePainter extends CustomPainter {
   const WarehouseScenePainter({
@@ -27,7 +30,7 @@ class WarehouseScenePainter extends CustomPainter {
     required this.route,
     required this.nextAddress,
     required this.completedStops,
-    required this.quarterTurns,
+    required this.orientation,
     required this.zoom,
     required this.pan,
     required this.focused,
@@ -37,33 +40,39 @@ class WarehouseScenePainter extends CustomPainter {
   final PickingRoute route;
   final String? nextAddress;
   final int completedStops;
-  final int quarterTurns;
+  final Matrix4 orientation;
   final double zoom;
   final Offset pan;
   final bool focused;
 
+  static final _overview = _Projection(initialWarehouseOrientation());
+
   _Projection _camera(Size size) {
-    final angle = -pi / 14 - quarterTurns * pi / 2;
-    final camera = _Projection(angle);
-    final bounds = _bounds([
-      for (final x in [0.2, layout.width - 0.25])
-        for (final y in [0, layout.height])
-          for (final z in [0.0, _rackHeight]) camera.raw(_point(x, y, z)),
-    ]);
+    final camera = _Projection(orientation);
     final target = focused ? layout.tiles[nextAddress]?.point : null;
-    final position = target == null
-        ? bounds.center
-        : camera.raw(_point(target.x + 0.5, target.y + 0.9, 0.45));
-    final scale = target == null
-        ? min(
-            (size.width - 18) / bounds.width,
-            (size.height - 88) / bounds.height,
-          )
-        : min((size.width - 72) / 3.4, (size.height - 84) / 3.0);
+    final right = layout.width - 0.25;
+    final center = target == null
+        ? _point((0.2 + right) / 2, layout.height / 2, _rackHeight / 2)
+        : _point(target.x + 0.5, target.y + 0.9, 0.45);
+    final double scale;
+    if (target == null) {
+      // Keep the overview scale stable as the scene rotates.
+      final bounds = _bounds([
+        for (final x in [0.2, right])
+          for (final y in [0, layout.height])
+            for (final z in [0.0, _rackHeight]) _overview.raw(_point(x, y, z)),
+      ]);
+      scale = min(
+        (size.width - 18) / bounds.width,
+        (size.height - 88) / bounds.height,
+      );
+    } else {
+      scale = min((size.width - 72) / 3.4, (size.height - 84) / 3.0);
+    }
     camera
       ..scale = max(scale, 1) * zoom
       ..offset =
-          size.center(const Offset(0, -6)) - position * camera.scale + pan;
+          size.center(Offset.zero) - camera.raw(center) * camera.scale + pan;
     return camera;
   }
 
@@ -494,29 +503,31 @@ class WarehouseScenePainter extends CustomPainter {
       route != old.route ||
       nextAddress != old.nextAddress ||
       completedStops != old.completedStops ||
-      quarterTurns != old.quarterTurns ||
+      orientation != old.orientation ||
       zoom != old.zoom ||
       pan != old.pan ||
       focused != old.focused;
 }
 
 class _Projection {
-  _Projection(double angle) : cosine = cos(angle), sine = sin(angle);
-  final double cosine;
-  final double sine;
+  _Projection(this.orientation);
+  final Matrix4 orientation;
   double scale = 1;
   Offset offset = Offset.zero;
 
-  bool get frontX => sine >= 0;
-  bool get frontY => cosine >= 0;
+  bool get frontX => orientation.entry(2, 0) >= 0;
+  bool get frontY => orientation.entry(2, 1) >= 0;
+  bool get frontZ => orientation.entry(2, 2) >= 0;
 
-  Offset raw(_Vertex point) => Offset(
-    point.x * cosine - point.y * sine,
-    (point.x * sine + point.y * cosine) * 0.77 - point.z * 0.64,
-  );
+  double _component(_Vertex point, int row) =>
+      point.x * orientation.entry(row, 0) +
+      point.y * orientation.entry(row, 1) +
+      point.z * orientation.entry(row, 2);
+
+  Offset raw(_Vertex point) =>
+      Offset(_component(point, 0), _component(point, 1));
   Offset project(_Vertex point) => raw(point) * scale + offset;
-  double depth(_Vertex point) =>
-      (point.x * sine + point.y * cosine) * 0.64 + point.z * 0.77;
+  double depth(_Vertex point) => _component(point, 2);
 }
 
 Rect _bounds(Iterable<Offset> positions) {
@@ -549,6 +560,7 @@ void _box(
 ) {
   final sideX = camera.frontX ? b.x : a.x;
   final sideY = camera.frontY ? b.y : a.y;
+  final sideZ = camera.frontZ ? b.z : a.z;
   void add(Color shade, List<_Vertex> vertices) {
     final depth = vertices.map(camera.depth).reduce((a, b) => a + b) / 4;
     faces.add((vertices: vertices, color: shade, depth: depth));
@@ -566,11 +578,11 @@ void _box(
     _point(b.x, sideY, b.z),
     _point(a.x, sideY, b.z),
   ]);
-  add(Color.lerp(color, Colors.white, .13)!, [
-    _point(a.x, a.y, b.z),
-    _point(b.x, a.y, b.z),
-    _point(b.x, b.y, b.z),
-    _point(a.x, b.y, b.z),
+  add(Color.lerp(color, camera.frontZ ? Colors.white : Colors.black, .13)!, [
+    _point(a.x, a.y, sideZ),
+    _point(b.x, a.y, sideZ),
+    _point(b.x, b.y, sideZ),
+    _point(a.x, b.y, sideZ),
   ]);
 }
 

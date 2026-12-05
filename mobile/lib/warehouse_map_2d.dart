@@ -67,17 +67,6 @@ class _WarehouseMap2dState extends State<WarehouseMap2d> {
       );
   }
 
-  void _zoom(double factor) {
-    final size = _geometry?.size;
-    if (size == null) return;
-    _focused = false;
-    final zoom = (_transform.value.getMaxScaleOnAxis() * factor).clamp(
-      1.0,
-      5.0,
-    );
-    _move(_transform.toScene(size.center(Offset.zero)), zoom);
-  }
-
   void _showCell() {
     final tile = widget.layout.tiles[widget.nextAddress];
     final geometry = _geometry;
@@ -104,11 +93,7 @@ class _WarehouseMap2dState extends State<WarehouseMap2d> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         WarehouseMapViewport(
-          controls: [
-            WarehouseMapControl('Приблизить', Icons.add, () => _zoom(1.25)),
-            WarehouseMapControl('Отдалить', Icons.remove, () => _zoom(0.8)),
-            WarehouseMapControl('Сбросить вид', Icons.fit_screen, _reset),
-          ],
+          controls: [WarehouseMapResetButton(onPressed: _reset)],
           builder: (size) {
             final geometry = _PlanGeometry(size, layout);
             _geometry = geometry;

@@ -8,6 +8,7 @@ import 'package:sklad_mobile/main.dart';
 import 'package:sklad_mobile/warehouse_api.dart';
 
 import 'cell_scan_test_helper.dart';
+import 'shift_test_helper.dart';
 
 const openTask = {
   'id': 't1',
@@ -32,12 +33,21 @@ Future<void> showTasks(
     Uri.parse('https://warehouse.test/demo/hs/wms/'),
     username: 'worker',
     password: 'test',
-    client: MockClient(respond),
+    client: MockClient((request) {
+      if (request.url.path.endsWith('/scan')) {
+        expectSync(jsonDecode(request.body), {'code': '00123'});
+        return Future.value(
+          jsonResponse({'productId': 'p1', 'productName': 'Товар 1'}),
+        );
+      }
+      return respond(request);
+    }),
   );
   await tester.pumpWidget(
     MaterialApp(home: Workbench(warehouse: api, demo: false)),
   );
   await tester.pumpAndSettle();
+  await startTestShift(tester);
 }
 
 Future<void> tap(WidgetTester tester, String label) async {
@@ -60,14 +70,14 @@ void main() {
       var statusReads = 0;
       await showTasks(tester, (request) async {
         if (request.method == 'POST') {
-          expect(request.url.path, endsWith('/tasks/t1/confirm'));
+          expectSync(request.url.path, endsWith('/tasks/t1/confirm'));
           confirmations++;
           return jsonResponse({'code': 'TASK_ALREADY_COMPLETED'}, 409);
         }
         if (request.url.queryParameters['status'] == 'OPEN') {
           return jsonResponse(confirmations == 0 ? [openTask] : []);
         }
-        expect(request.url.hasQuery, isFalse);
+        expectSync(request.url.hasQuery, isFalse);
         statusReads++;
         return jsonResponse([
           {...openTask, 'status': 'DONE', 'actualQty': 2},
@@ -75,6 +85,7 @@ void main() {
       });
 
       await tap(tester, 'Размещение · №t1');
+      await scanProductUnits(tester, 3);
       await scanCellQr(tester, scanDestinationLabel, 'A-1-2');
       await tap(tester, 'Подтвердить операцию');
       expect(find.text('Задание уже выполнено.'), findsOneWidget);
@@ -113,10 +124,11 @@ void main() {
       });
 
       await tap(tester, 'Размещение · №t1');
+      await scanProductUnits(tester, 3);
       await scanCellQr(tester, scanDestinationLabel, 'A-1-2');
       await tap(tester, 'Подтвердить операцию');
       expect(find.textContaining('Сервер обнаружил конфликт'), findsOneWidget);
-      expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+      expect(find.byType(TextField), findsNothing);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tap(tester, 'Размещение · №t1');
@@ -124,7 +136,7 @@ void main() {
 
       expect(requests, hasLength(1));
       expect(statusReads, 2);
-      expect(find.text('A-1-3'), findsOneWidget);
+      expect(find.text('A-1-3'), findsWidgets);
       expect(find.text('4 шт.'), findsOneWidget);
       expect(
         tester
@@ -134,6 +146,8 @@ void main() {
             .onPressed,
         isNull,
       );
+      expect(find.text(scanDestinationLabel), findsNothing);
+      await scanProductUnits(tester, 4);
       await scanCellQr(tester, scanDestinationLabel, 'A-1-2');
       expect(find.textContaining('Нужна ячейка A-1-3'), findsOneWidget);
       await scanCellQr(tester, scanDestinationLabel, 'A-1-3');
@@ -148,12 +162,13 @@ void main() {
         'actualQty': 4,
         'from': null,
         'to': 'A-1-3',
+        'code': '00123',
       });
     },
   );
 
   testWidgets(
-    'invalid fact is rejected before submit and removed task leaves the list',
+    'confirmation requires the full scanned quantity and removes unavailable tasks',
     (tester) async {
       var confirmations = 0;
       await showTasks(tester, (request) async {
@@ -164,22 +179,13 @@ void main() {
         return jsonResponse(confirmations == 0 ? [openTask] : []);
       });
       await tap(tester, 'Размещение · №t1');
-      await scanCellQr(tester, scanDestinationLabel, 'A-1-2');
-      final field = find.byType(TextField);
-      await tester.enterText(field, '1.5');
-      await tap(tester, 'Подтвердить операцию');
-      expect(
-        find.text('Укажите положительное целое количество.'),
-        findsOneWidget,
-      );
-      await tester.enterText(field, '4');
-      await tap(tester, 'Подтвердить операцию');
-      expect(
-        find.text('Фактическое количество не может превышать план.'),
-        findsOneWidget,
-      );
+      await scanProductUnits(tester, 1, repeatFrame: true);
+      expect(find.text('Отсканировано 1 из 3'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text(scanDestinationLabel), findsNothing);
       expect(confirmations, 0);
-      await tester.enterText(field, '3');
+      await scanProductUnits(tester, 2);
+      await scanCellQr(tester, scanDestinationLabel, 'A-1-2');
       await tap(tester, 'Подтвердить операцию');
       expect(find.text('Задание не найдено.'), findsOneWidget);
       await tap(tester, 'К заданиям');

@@ -147,14 +147,23 @@ class DemoWarehouse implements Warehouse {
       throw WarehouseError(
         'WRONG_PRODUCT',
         'На этикетке другой товар: ${product.name}.',
+        productId: product.id,
       );
     }
     return product;
   }
 
   @override
-  Future<Product> scan(String taskId, String code) async =>
-      _scan(_findTask(taskId), code);
+  Future<Product> scan(String taskId, String code) async {
+    final task = _findTask(taskId);
+    if (_completed.containsKey(taskId)) {
+      throw const WarehouseError(
+        'TASK_ALREADY_COMPLETED',
+        'Задание уже выполнено.',
+      );
+    }
+    return _scan(task, code);
+  }
 
   @override
   Future<WarehouseTask> confirm(String taskId, Confirmation request) async {
@@ -183,13 +192,15 @@ class DemoWarehouse implements Warehouse {
         'Проверьте адреса задания.',
       );
     }
-    if (request.quantity <= 0) {
+    if (request.quantity <= 0 || request.quantity > task.plannedQty) {
       throw const WarehouseError(
         'INVALID_QUANTITY',
-        'Укажите положительное целое количество.',
+        'Укажите положительное количество в пределах плана.',
       );
     }
-    if (task.type == TaskType.pick) _scan(task, request.code ?? '');
+    if (task.type == TaskType.pick || request.code != null) {
+      _scan(task, request.code ?? '');
+    }
 
     final productId = task.productId;
     if (request.from case final from?) {

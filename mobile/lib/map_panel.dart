@@ -42,14 +42,16 @@ class MapPanel extends StatefulWidget {
   final bool active;
   final bool demoRoute;
   final int stockRevision;
-  final Future<WarehouseTask?> Function(WarehouseTask) openTask;
+  final Future<WarehouseTask?> Function(WarehouseTask, bool sourceScanned)
+  openTask;
   final Future<void> Function()? reloadTasks;
 
   @override
   State<MapPanel> createState() => _MapPanelState();
 }
 
-class _MapPanelState extends State<MapPanel> {
+class _MapPanelState extends State<MapPanel>
+    with AutomaticKeepAliveClientMixin<MapPanel> {
   _MapView _view = _MapView.plan;
   WarehouseLayout? _layout;
   Set<String>? _selected;
@@ -57,6 +59,9 @@ class _MapPanelState extends State<MapPanel> {
   final _visitedAddresses = <String>{};
   Future<void>? _mapRefresh;
   String? _error;
+
+  @override
+  bool get wantKeepAlive => widget.routeTask == null;
 
   @override
   void initState() {
@@ -174,7 +179,10 @@ class _MapPanelState extends State<MapPanel> {
   }
 
   Future<void> _take(WarehouseTask task, Set<String> selected) async {
-    final completed = await widget.openTask(task);
+    final completed = await widget.openTask(
+      task,
+      _lastAddress != null && task.from == _lastAddress,
+    );
     if (!mounted || completed == null) return;
     setState(() {
       _selected = {...selected}..remove(task.id);
@@ -185,6 +193,7 @@ class _MapPanelState extends State<MapPanel> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final loading = _mapRefresh != null;
     final layout = _layout;
     final routeTask = widget.routeTask;
@@ -372,7 +381,7 @@ class _MapPanelState extends State<MapPanel> {
                     FilledButton(
                       onPressed: routeTask == null
                           ? () => _take(nextTask, selected)
-                          : () => widget.openTask(nextTask),
+                          : () => widget.openTask(nextTask, false),
                       child: Text(switch (nextTask.type) {
                         TaskType.pick => 'Перейти к отбору',
                         TaskType.putaway => 'Перейти к размещению',

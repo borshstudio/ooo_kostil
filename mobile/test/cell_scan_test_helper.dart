@@ -10,7 +10,53 @@ Future<void> scanCellQr(
   String label,
   String code, {
   bool checkBarcodeFormat = false,
-}) async {
+}) => withTestCamera(tester, () async {
+  final scanner = await _openScanner(tester, label);
+  expect(scanner.scanWindow!.width, scanner.scanWindow!.height);
+  if (checkBarcodeFormat) {
+    scanner.onDetect!(_capture(code, BarcodeFormat.code128));
+    await tester.pumpAndSettle();
+    expect(find.byType(MobileScanner), findsOneWidget);
+  }
+  scanner.onDetect!(_capture(code, BarcodeFormat.qrCode));
+  await tester.pumpAndSettle();
+});
+
+Future<void> scanProductUnits(
+  WidgetTester tester,
+  int quantity, {
+  String code = '00123',
+  bool repeatFrame = false,
+}) => withTestCamera(tester, () async {
+  for (var unit = 0; unit < quantity; unit++) {
+    final label = find.byType(MobileScanner).evaluate().isEmpty
+        ? 'Сканировать товар'
+        : 'Следующая единица';
+    final scanner = await _openScanner(tester, label);
+    expect(scanner.scanWindow!.width, greaterThan(scanner.scanWindow!.height));
+    final frame = _capture(code, BarcodeFormat.code128);
+    scanner.onDetect!(frame);
+    if (repeatFrame) scanner.onDetect!(frame);
+    await tester.pumpAndSettle();
+  }
+});
+
+BarcodeCapture _capture(String code, BarcodeFormat format) => BarcodeCapture(
+  barcodes: [Barcode(rawValue: code, format: format)],
+);
+
+Future<MobileScanner> _openScanner(WidgetTester tester, String label) async {
+  final target = find.text(label);
+  await tester.ensureVisible(target);
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+  return tester.widget<MobileScanner>(find.byType(MobileScanner));
+}
+
+Future<void> withTestCamera(
+  WidgetTester tester,
+  Future<void> Function() scan,
+) async {
   const methods = MethodChannel(
     'dev.steenbakker.mobile_scanner/scanner/method',
   );
@@ -30,26 +76,7 @@ Future<void> scanCellQr(
   messenger.setMockMethodCallHandler(events, (_) async => null);
   messenger.setMockMethodCallHandler(orientation, (_) async => null);
   try {
-    final target = find.text(label);
-    await tester.ensureVisible(target);
-    await tester.tap(target);
-    await tester.pumpAndSettle();
-    final scanner = tester.widget<MobileScanner>(find.byType(MobileScanner));
-    if (checkBarcodeFormat) {
-      scanner.onDetect!(
-        BarcodeCapture(
-          barcodes: [Barcode(rawValue: code, format: BarcodeFormat.code128)],
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(MobileScanner), findsOneWidget);
-    }
-    scanner.onDetect!(
-      BarcodeCapture(
-        barcodes: [Barcode(rawValue: code, format: BarcodeFormat.qrCode)],
-      ),
-    );
-    await tester.pumpAndSettle();
+    await scan();
   } finally {
     messenger.setMockMethodCallHandler(methods, null);
     messenger.setMockMethodCallHandler(events, null);

@@ -46,6 +46,14 @@ class WarehouseTask {
   final String? to;
   final bool done;
 
+  bool matchesExecution(WarehouseTask other) =>
+      id == other.id &&
+      type == other.type &&
+      productId == other.productId &&
+      plannedQty == other.plannedQty &&
+      from == other.from &&
+      to == other.to;
+
   String get route => [from, to].whereType<String>().join(' → ');
 
   String? get routeDestination => switch (type) {
@@ -100,11 +108,17 @@ class ConfirmationAttempt {
 }
 
 class WarehouseError implements Exception {
-  const WarehouseError(this.code, this.message, {this.uncertain = false});
+  const WarehouseError(
+    this.code,
+    this.message, {
+    this.uncertain = false,
+    this.productId,
+  });
 
   final String code;
   final String message;
   final bool uncertain;
+  final String? productId;
 }
 
 abstract interface class Warehouse {

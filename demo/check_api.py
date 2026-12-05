@@ -143,6 +143,9 @@ def warehouse_checks(api, fixture):
     check(placement["status"] == "OPEN" and placement["actualQty"] is None, "При создании задания должен сохраняться только план")
     check(any(row["id"] == placement["id"] for row in api.call("WORKER", "/tasks?status=OPEN")), "Открытое задание отсутствует в списке")
     placement_path = f"/tasks/{placement['id']}/confirm"
+    placement_scan = f"/tasks/{placement['id']}/scan"
+    api.call("WORKER", placement_scan, body={"code": wrong_code}, status=409, error="WRONG_PRODUCT")
+    check(api.call("WORKER", placement_scan, body={"code": code})["productId"] == product, "Штрихкод размещения не проверен")
     payload = {"actualQty": 10, "from": None, "to": first}
     api.call("OPERATOR", placement_path, body=payload, key=str(uuid4()), status=403, error="FORBIDDEN")
     api.call("WORKER", placement_path, body=payload, status=400, error="INVALID_IDEMPOTENCY_KEY")
@@ -153,15 +156,18 @@ def warehouse_checks(api, fixture):
     check(snapshot(api, first, second, product) == (0, 0, 0), "Отклонённое размещение изменило остатки или журнал")
 
     key = str(uuid4())
-    done = confirm(api, placement, 10, key=key)
-    retry = api.call("WORKER", placement_path, body={"to": first, "from": None, "actualQty": 10}, key=key)
+    confirm(api, placement, 10, code=wrong_code, status=409, error="WRONG_PRODUCT")
+    done = confirm(api, placement, 10, code=code, key=key)
+    retry = api.call("WORKER", placement_path, body={"to": first, "from": None, "actualQty": 10, "code": code}, key=key)
     check(retry == done and done["status"] == "DONE", "Повтор после потери ответа вернул другой результат")
     confirm(api, placement, 9, key=key, status=409, error="KEY_REUSED")
     confirm(api, placement, 10, status=409, error="TASK_ALREADY_COMPLETED")
     check(snapshot(api, first, second, product) == (10, 0, 1), "Неверный результат размещения")
 
     movement = task(api, "MOVE", product, 4, source=first, target=second)
-    confirm(api, movement, 4)
+    movement_scan = f"/tasks/{movement['id']}/scan"
+    check(api.call("WORKER", movement_scan, body={"code": code})["productId"] == product, "Штрихкод перемещения не проверен")
+    confirm(api, movement, 4, code=code)
     check(snapshot(api, first, second, product) == (6, 4, 2), "Перемещение должно обновить обе ячейки")
     picking = task(api, "PICK", product, 3, source=second)
     scan_path = f"/tasks/{picking['id']}/scan"

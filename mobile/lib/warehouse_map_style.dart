@@ -17,12 +17,10 @@ class WarehouseMapViewport extends StatelessWidget {
     super.key,
     required this.builder,
     required this.controls,
-    this.caption,
   });
 
   final Widget Function(Size size) builder;
   final List<Widget> controls;
-  final Widget? caption;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -45,8 +43,6 @@ class WarehouseMapViewport extends StatelessWidget {
           child: Stack(
             children: [
               Positioned.fill(child: RepaintBoundary(child: builder(size))),
-              if (caption case final label?)
-                Positioned(left: 12, top: 10, child: label),
               Positioned(
                 right: 8,
                 bottom: 8,
@@ -65,21 +61,15 @@ class WarehouseMapViewport extends StatelessWidget {
   );
 }
 
-class WarehouseMapControl extends StatelessWidget {
-  const WarehouseMapControl(this.label, this.icon, this.onPressed, {super.key});
+class WarehouseMapResetButton extends StatelessWidget {
+  const WarehouseMapResetButton({super.key, required this.onPressed});
 
-  final String label;
-  final IconData icon;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) => IconButton(
-    tooltip: label,
-    iconSize: 20,
-    icon: CustomPaint(
-      size: const Size.square(20),
-      painter: _ControlGlyph(icon),
-    ),
+    tooltip: 'Вернуть карту в начальное состояние',
+    icon: const CustomPaint(size: Size.square(20), painter: _ResetGlyph()),
     style: IconButton.styleFrom(
       foregroundColor: wmsText,
       backgroundColor: mapRack,
@@ -90,10 +80,8 @@ class WarehouseMapControl extends StatelessWidget {
   );
 }
 
-class _ControlGlyph extends CustomPainter {
-  const _ControlGlyph(this.icon);
-
-  final IconData icon;
+class _ResetGlyph extends CustomPainter {
+  const _ResetGlyph();
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -101,33 +89,17 @@ class _ControlGlyph extends CustomPainter {
       ..color = wmsText
       ..strokeWidth = 2
       ..strokeCap = StrokeCap.round;
-    if (icon == Icons.fit_screen) {
-      for (final dx in [-1.0, 1.0]) {
-        for (final dy in [-1.0, 1.0]) {
-          final corner = size.center(Offset(7 * dx, 7 * dy));
-          canvas.drawLine(corner, corner - Offset(4 * dx, 0), paint);
-          canvas.drawLine(corner, corner - Offset(0, 4 * dy), paint);
-        }
-      }
-    } else {
-      canvas.drawLine(
-        size.center(const Offset(-6, 0)),
-        size.center(const Offset(6, 0)),
-        paint,
-      );
-      if (icon == Icons.add) {
-        canvas.drawLine(
-          size.center(const Offset(0, -6)),
-          size.center(const Offset(0, 6)),
-          paint,
-        );
+    for (final dx in [-1.0, 1.0]) {
+      for (final dy in [-1.0, 1.0]) {
+        final corner = size.center(Offset(7 * dx, 7 * dy));
+        canvas.drawLine(corner, corner - Offset(4 * dx, 0), paint);
+        canvas.drawLine(corner, corner - Offset(0, 4 * dy), paint);
       }
     }
   }
 
   @override
-  bool shouldRepaint(covariant _ControlGlyph oldDelegate) =>
-      icon != oldDelegate.icon;
+  bool shouldRepaint(covariant _ResetGlyph oldDelegate) => false;
 }
 
 class WarehouseMapActions extends StatelessWidget {
@@ -135,12 +107,10 @@ class WarehouseMapActions extends StatelessWidget {
     super.key,
     required this.progress,
     required this.showCell,
-    this.viewControls = const [],
   });
 
   final String? progress;
   final VoidCallback? showCell;
-  final List<Widget> viewControls;
 
   @override
   Widget build(BuildContext context) => Wrap(
@@ -148,17 +118,10 @@ class WarehouseMapActions extends StatelessWidget {
     crossAxisAlignment: WrapCrossAlignment.center,
     spacing: 6,
     children: [
-      Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (progress case final label?)
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: Text(label, style: const TextStyle(color: wmsMuted)),
-            ),
-          ...viewControls,
-        ],
-      ),
+      if (progress case final label?)
+        Text(label, style: const TextStyle(color: wmsMuted))
+      else
+        const SizedBox.shrink(),
       TextButton.icon(
         style: TextButton.styleFrom(foregroundColor: wmsText),
         onPressed: showCell,

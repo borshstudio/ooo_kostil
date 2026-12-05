@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'picking_route.dart';
@@ -27,11 +28,11 @@ class WarehouseMap3d extends StatefulWidget {
 
 class _WarehouseMap3dState extends State<WarehouseMap3d>
     with AutomaticKeepAliveClientMixin<WarehouseMap3d> {
-  static const _views = ['Спереди', 'Слева', 'Сзади', 'Справа'];
-
-  int _view = 0;
+  Matrix4 _orientation = initialWarehouseOrientation();
+  bool _rotationEnabled = false;
   double _zoom = 1;
   double _gestureZoom = 1;
+  double _gestureTwist = 0;
   Offset _pan = Offset.zero;
   bool _focus = false;
 
@@ -47,41 +48,63 @@ class _WarehouseMap3dState extends State<WarehouseMap3d>
     }
   }
 
-  void _rotate(int steps) => setState(() {
-    _view = (_view + steps) % _views.length;
-    _pan = Offset.zero;
-  });
-
   void _reset() => setState(() {
-    _view = 0;
+    _orientation = initialWarehouseOrientation();
+    _rotationEnabled = false;
     _zoom = 1;
     _pan = Offset.zero;
     _focus = false;
   });
 
   void _showCell() => setState(() {
-    _view = 0;
     _zoom = 1;
     _pan = Offset.zero;
     _focus = true;
   });
 
-  void _scale(double delta) => setState(() {
-    _zoom = (_zoom * delta).clamp(0.7, 4.0);
-    if (_zoom <= 1 && !_focus) _pan = Offset.zero;
-  });
+  void _onScaleStart(ScaleStartDetails _) {
+    _gestureZoom = _zoom;
+    _gestureTwist = 0;
+  }
 
   void _onScaleUpdate(ScaleUpdateDetails details, Size size) {
+    final multipleFingers = details.pointerCount > 1;
+    final delta = details.focalPointDelta;
+    if (!multipleFingers && !_rotationEnabled && _zoom <= 1 && !_focus) {
+      return;
+    }
+
     setState(() {
-      if (details.pointerCount > 1) {
+      if (_rotationEnabled && !multipleFingers) {
+        _orientation = Matrix4.rotationY(delta.dx * 0.012)
+          ..rotateX(-delta.dy * 0.012)
+          ..multiply(_orientation);
+        return;
+      }
+
+      final previousZoom = _zoom;
+      if (multipleFingers) {
         _zoom = (_gestureZoom * details.scale).clamp(0.7, 4.0);
+        // Twist around the current viewing axis, even after tilting the scene.
+        final twist = details.rotation - _gestureTwist;
+        if (_rotationEnabled && twist != 0) {
+          _orientation = Matrix4.rotationZ(twist)..multiply(_orientation);
+        }
+        _gestureTwist = details.rotation;
       }
       if (_zoom > 1 || _focus) {
-        final next = _pan + details.focalPointDelta;
+        final anchor = details.localFocalPoint - delta;
+        final next =
+            _pan +
+            delta +
+            (anchor - size.center(Offset.zero) - _pan) *
+                (1 - _zoom / previousZoom);
         _pan = Offset(
           next.dx.clamp(-size.width, size.width),
           next.dy.clamp(-size.height, size.height),
         );
+      } else {
+        _pan = Offset.zero;
       }
     });
   }
@@ -93,38 +116,49 @@ class _WarehouseMap3dState extends State<WarehouseMap3d>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         WarehouseMapViewport(
-          caption: DecoratedBox(
-            decoration: BoxDecoration(
-              color: mapSurface.withValues(alpha: 0.9),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: mapRail),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-              child: Text(
-                _views[_view],
-                style: const TextStyle(color: wmsText),
-              ),
-            ),
-          ),
           controls: [
-            WarehouseMapControl('Приблизить', Icons.add, () => _scale(1.25)),
-            WarehouseMapControl('Отдалить', Icons.remove, () => _scale(0.8)),
-            WarehouseMapControl('Сбросить вид', Icons.fit_screen, _reset),
+            IconButton.filled(
+              tooltip: _rotationEnabled
+                  ? 'Зафиксировать ракурс'
+                  : 'Включить вращение',
+              isSelected: _rotationEnabled,
+              icon: const Icon(Icons.threed_rotation),
+              selectedIcon: const Icon(Icons.lock_open),
+              style: IconButton.styleFrom(
+                backgroundColor: _rotationEnabled ? mapRoute : Colors.white,
+                foregroundColor: wmsBackground,
+                shape: const CircleBorder(),
+              ),
+              onPressed: () =>
+                  setState(() => _rotationEnabled = !_rotationEnabled),
+            ),
+            const SizedBox(width: 4),
+            WarehouseMapResetButton(onPressed: _reset),
           ],
           builder: (size) => Semantics(
-            label: 'Трёхмерная карта склада. Ракурс: ${_views[_view]}.',
-            child: GestureDetector(
+            label: 'Трёхмерная карта склада',
+            value: _rotationEnabled
+                ? 'Вращение включено'
+                : 'Ракурс зафиксирован',
+            child: RawGestureDetector(
               behavior: HitTestBehavior.opaque,
-              onScaleStart: (_) => _gestureZoom = _zoom,
-              onScaleUpdate: (details) => _onScaleUpdate(details, size),
+              gestures: {
+                _MapScaleRecognizer:
+                    GestureRecognizerFactoryWithHandlers<_MapScaleRecognizer>(
+                      _MapScaleRecognizer.new,
+                      (recognizer) => recognizer
+                        ..captureDrag = _rotationEnabled || _zoom > 1 || _focus
+                        ..onStart = _onScaleStart
+                        ..onUpdate = (details) => _onScaleUpdate(details, size),
+                    ),
+              },
               child: CustomPaint(
                 painter: WarehouseScenePainter(
                   layout: widget.layout,
                   route: widget.route,
                   nextAddress: widget.nextAddress,
                   completedStops: widget.completedStops,
-                  quarterTurns: _view,
+                  orientation: _orientation,
                   zoom: _zoom,
                   pan: _pan,
                   focused: _focus,
@@ -136,20 +170,21 @@ class _WarehouseMap3dState extends State<WarehouseMap3d>
         WarehouseMapActions(
           progress: widget.progress,
           showCell: widget.nextAddress == null ? null : _showCell,
-          viewControls: [
-            IconButton(
-              tooltip: 'Повернуть влево',
-              icon: const Icon(Icons.rotate_left, size: 20),
-              onPressed: () => _rotate(1),
-            ),
-            IconButton(
-              tooltip: 'Повернуть вправо',
-              icon: const Icon(Icons.rotate_right, size: 20),
-              onPressed: () => _rotate(-1),
-            ),
-          ],
         ),
       ],
     );
+  }
+}
+
+class _MapScaleRecognizer extends ScaleGestureRecognizer {
+  bool captureDrag = false;
+
+  @override
+  void handleEvent(PointerEvent event) {
+    super.handleEvent(event);
+    // Give rotation and multi-touch priority over the surrounding list.
+    if (event is PointerDownEvent && (captureDrag || pointerCount > 1)) {
+      resolve(GestureDisposition.accepted);
+    }
   }
 }
