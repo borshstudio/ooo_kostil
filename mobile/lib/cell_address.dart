@@ -35,30 +35,27 @@ const _numbers = {
 
 final _number = '(\\d+|${_numbers.keys.join('|')})';
 final _address = RegExp(
-  r'(?:^|[^a-zа-яё0-9])(а|a|б|в|b|бэ|бе)\s*[-–—,.]?\s*' +
-      _number +
-      r'(?:\s*[-–—,.]\s*|\s+)' +
-      _number +
-      r'(?![a-zа-яё0-9])',
+  r'(?<![a-zа-яё0-9])(а|a|эй|бэ|бе|б|в|b)\s*[-–—,.]?\s*'
+  '(?:$_number'
+  r'(?:\s*[-–—,.]\s*|\s+)'
+  '$_number'
+  r'|([1-9])([1-9]))(?![a-zа-яё0-9])',
 );
 
-String? recognizeCellAddress(String phrase) {
-  final text = phrase.toLowerCase();
-  // Recognizers sometimes merge the two spoken digits (e.g. «А 11»).
-  final match =
-      _address.firstMatch(text) ??
-      _address.firstMatch(
-        text.replaceAllMapped(
-          RegExp(
-            r'(^|[^a-zа-яё0-9])(а|a|б|в|b|бэ|бе)\s*-?\s*([1-9])([1-9])(?!\d)',
-          ),
-          (match) => '${match[1]}${match[2]}-${match[3]}-${match[4]}',
-        ),
-      );
-  if (match == null) return null;
-  final zone = const {'а', 'a'}.contains(match[1]) ? 'A' : 'B';
-  final row = int.tryParse(match[2]!) ?? _numbers[match[2]];
-  final column = int.tryParse(match[3]!) ?? _numbers[match[3]];
-  if (row == null || column == null || row < 1 || column < 1) return null;
-  return '$zone-$row-$column';
+String? recognizeCellAddress(String phrase) =>
+    firstCellMention(phrase)?.address;
+
+({String address, int start})? firstCellMention(String phrase) {
+  for (final match in _address.allMatches(phrase.toLowerCase())) {
+    final zone = const {'а', 'a', 'эй'}.contains(match[1]) ? 'A' : 'B';
+    // The recognizer can merge two digits, as in «А 11».
+    final rowWord = match[2] ?? match[4]!;
+    final columnWord = match[3] ?? match[5]!;
+    final row = int.tryParse(rowWord) ?? _numbers[rowWord];
+    final column = int.tryParse(columnWord) ?? _numbers[columnWord];
+    if (row != null && column != null && row > 0 && column > 0) {
+      return (address: '$zone-$row-$column', start: match.start);
+    }
+  }
+  return null;
 }

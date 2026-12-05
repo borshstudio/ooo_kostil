@@ -49,6 +49,15 @@ class WarehouseApi implements Warehouse {
   final String _authorization;
 
   @override
+  Future<List<Product>> products() async =>
+      (await _request(['products']) as List)
+          .cast<Map<String, dynamic>>()
+          .map(
+            (item) => (id: item['id'] as String, name: item['name'] as String),
+          )
+          .toList();
+
+  @override
   Future<List<WarehouseTask>> openTasks() => _tasks(done: false);
 
   @override

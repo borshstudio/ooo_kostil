@@ -100,6 +100,9 @@ class DemoWarehouse implements Warehouse {
   final _replays = <(String, String), (Map<String, Object?>, WarehouseTask)>{};
 
   @override
+  Future<List<Product>> products() async => _products.values.toList();
+
+  @override
   Future<List<WarehouseTask>> openTasks() async => routeDemo
       ? _routePlan.where((task) => !_completed.containsKey(task.id)).toList()
       : [if (_completed.length < _plan.length) _plan[_completed.length]];

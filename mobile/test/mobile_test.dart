@@ -158,7 +158,9 @@ void main() {
       const synthesis = MethodChannel('flutter_tts');
       final messenger = tester.binding.defaultBinaryMessenger;
       final audioRequests = <MethodCall>[];
+      final speechRequests = <String>[];
       messenger.setMockMethodCallHandler(speech, (call) async {
+        speechRequests.add(call.method);
         if (call.method == 'locales') return ['ru-RU:Русский'];
         return true;
       });
@@ -174,8 +176,15 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('Сказать адрес'));
+      final press = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey('hold-to-talk'))),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(speechRequests, contains('listen'));
+      expect(speechRequests, isNot(contains('stop')));
+      await press.up();
       await tester.pump();
+      expect(speechRequests, contains('stop'));
       final result = const StandardMethodCodec().encodeMethodCall(
         MethodCall(
           'textRecognition',

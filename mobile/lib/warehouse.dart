@@ -122,6 +122,7 @@ class WarehouseError implements Exception {
 }
 
 abstract interface class Warehouse {
+  Future<List<Product>> products();
   Future<List<WarehouseTask>> openTasks();
   Future<List<WarehouseTask>> completedTasks();
   Future<WarehouseTask?> task(String id);
