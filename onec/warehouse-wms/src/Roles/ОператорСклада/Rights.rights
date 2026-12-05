@@ -74,6 +74,13 @@
 		</right>
 	</object>
 	<object>
+		<name>HTTPService.Warehouse.URLTemplate.Start.Method.POST</name>
+		<right>
+			<name>Use</name>
+			<value>true</value>
+		</right>
+	</object>
+	<object>
 		<name>HTTPService.Warehouse.URLTemplate.Tasks.Method.GET</name>
 		<right>
 			<name>Use</name>

@@ -84,4 +84,13 @@
       <handler>OpeningPOST</handler>
     </methods>
   </urlTemplates>
+  <urlTemplates uuid="d396e4df-dfb4-43ed-b770-435cc8459e77">
+    <name>Start</name>
+    <template>/tasks/{id}/start</template>
+    <methods uuid="dd06c26b-6808-4c3c-abf1-03042aeb6efd">
+      <name>POST</name>
+      <httpMethod>POST</httpMethod>
+      <handler>StartPOST</handler>
+    </methods>
+  </urlTemplates>
 </mdclass:HTTPService>

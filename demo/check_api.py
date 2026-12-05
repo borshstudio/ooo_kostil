@@ -19,10 +19,13 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class Api:
-    def __init__(self, base_url):
+    def __init__(self, base_url, two_workers=False):
         self.base_url = base_url.rstrip("/")
         self.auth = {}
-        for role in ("OPERATOR", "WORKER", "ADMIN"):
+        roles = ["OPERATOR", "WORKER", "ADMIN"]
+        if two_workers:
+            roles.append("WORKER2")
+        for role in roles:
             user = os.environ.get(f"WMS_{role}_USER")
             password = os.environ.get(f"WMS_{role}_PASSWORD")
             if not user or not password:
@@ -75,11 +78,11 @@ def task(api, operation, product, quantity, source=None, target=None):
     )
 
 
-def confirm(api, assignment, quantity, *, code=None, key=None, status=200, error=None):
+def confirm(api, assignment, quantity, *, role="WORKER", code=None, key=None, status=200, error=None):
     body = {"actualQty": quantity, "from": assignment["from"], "to": assignment["to"]}
     if code is not None:
         body["code"] = code
-    return api.call("WORKER", f"/tasks/{assignment['id']}/confirm", body=body,
+    return api.call(role, f"/tasks/{assignment['id']}/confirm", body=body,
                     key=key or str(uuid4()), status=status, error=error)
 
 
@@ -103,6 +106,38 @@ def concurrent_calls(first, second):
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(synchronized, call) for call in (first, second)]
         return [future.result() for future in futures]
+
+
+def employee(row):
+    return tuple(row[field] for field in ("employeeId", "employeeLastName", "employeeFirstName"))
+
+
+def check_concurrent_start(api, assignment):
+    start_path = f"/tasks/{assignment['id']}/start"
+    workers = ("WORKER", "WORKER2")
+    for role in workers:
+        check(assignment in api.call(role, "/tasks?status=OPEN"), "Кладовщику не видно свободное задание")
+        check(assignment not in api.call(role, "/tasks?mine=true"), "Свободное задание попало в личный список")
+    api.call("OPERATOR", start_path, body={}, status=403, error="FORBIDDEN")
+    api.call("WORKER", start_path, body={"employeeId": str(uuid4())}, status=400, error="INVALID_FIELD")
+    first, second = concurrent_calls(
+        lambda: api.call(workers[0], start_path, body={}, status=(200, 404)),
+        lambda: api.call(workers[1], start_path, body={}, status=(200, 404)),
+    )
+    if first.get("id") == assignment["id"]:
+        owner, other, started, rejected = workers[0], workers[1], first, second
+    else:
+        owner, other, started, rejected = workers[1], workers[0], second, first
+    check(started.get("status") == "OPEN" and rejected.get("code") == "TASK_NOT_FOUND",
+          "Ровно один кладовщик должен получить задание")
+    check(all(employee(started)) and started["actualQty"] is None, "Исполнитель или план записан неверно")
+    check(api.call(owner, start_path, body={}) == started, "Повторный старт изменил задание")
+    check(started in api.call(owner, "/tasks?mine=true&status=OPEN"), "В личном списке отсутствует начатое задание")
+    check(started in api.call("OPERATOR", "/tasks?status=OPEN"), "Оператору не виден исполнитель задания")
+    check(all(row["id"] != assignment["id"] for row in api.call(other, "/tasks")), "Чужое задание видно в списке")
+    api.call(other, f"/tasks/{assignment['id']}/scan", body={"code": "unknown"}, status=404, error="TASK_NOT_FOUND")
+    confirm(api, assignment, assignment["plannedQty"], role=other, status=404, error="TASK_NOT_FOUND")
+    return owner, other, started
 
 
 def warehouse_checks(api, fixture):
@@ -141,6 +176,7 @@ def warehouse_checks(api, fixture):
     api.call("WORKER", "/cells/UNKNOWN-ADDRESS", status=404, error="CELL_NOT_FOUND")
     placement = task(api, "PUTAWAY", product, 10, target=first)
     check(placement["status"] == "OPEN" and placement["actualQty"] is None, "При создании задания должен сохраняться только план")
+    check(employee(placement) == (None, None, None), "У нового задания появился исполнитель")
     check(any(row["id"] == placement["id"] for row in api.call("WORKER", "/tasks?status=OPEN")), "Открытое задание отсутствует в списке")
     placement_path = f"/tasks/{placement['id']}/confirm"
     payload = {"actualQty": 10, "from": None, "to": first}
@@ -156,12 +192,23 @@ def warehouse_checks(api, fixture):
     done = confirm(api, placement, 10, key=key)
     retry = api.call("WORKER", placement_path, body={"to": first, "from": None, "actualQty": 10}, key=key)
     check(retry == done and done["status"] == "DONE", "Повтор после потери ответа вернул другой результат")
+    check(done["employeeId"], "Подтверждение свободного задания не сохранило исполнителя")
     confirm(api, placement, 9, key=key, status=409, error="KEY_REUSED")
     confirm(api, placement, 10, status=409, error="TASK_ALREADY_COMPLETED")
     check(snapshot(api, first, second, product) == (10, 0, 1), "Неверный результат размещения")
 
     movement = task(api, "MOVE", product, 4, source=first, target=second)
-    confirm(api, movement, 4)
+    second_worker = "WORKER2" if "WORKER2" in api.auth else "WORKER"
+    if second_worker == "WORKER2":
+        owner, other, started = check_concurrent_start(api, movement)
+        check(snapshot(api, first, second, product) == (10, 0, 1), "Старт или отказ изменил остатки или журнал")
+        move_key = str(uuid4())
+        moved = confirm(api, movement, 4, role=owner, key=move_key)
+        check(employee(moved) == employee(started), "При проведении изменился исполнитель")
+        check(confirm(api, movement, 4, role=owner, key=move_key) == moved, "Повтор владельца изменил ответ")
+        confirm(api, movement, 4, role=other, key=move_key, status=404, error="TASK_NOT_FOUND")
+    else:
+        confirm(api, movement, 4)
     check(snapshot(api, first, second, product) == (6, 4, 2), "Перемещение должно обновить обе ячейки")
     picking = task(api, "PICK", product, 3, source=second)
     scan_path = f"/tasks/{picking['id']}/scan"
@@ -169,12 +216,27 @@ def warehouse_checks(api, fixture):
     api.call("WORKER", scan_path, body={"code": wrong_code}, status=409, error="WRONG_PRODUCT")
     confirm(api, picking, 3, code=wrong_code, status=409, error="WRONG_PRODUCT")
     check(snapshot(api, first, second, product) == (6, 4, 2), "Ошибочное сканирование изменило остатки")
-    check(api.call("WORKER", scan_path, body={"code": code})["productId"] == product, "Корректная этикетка отклонена")
-    confirm(api, picking, 3, code=code)
+    check(picking in api.call(second_worker, "/tasks?status=OPEN"), "Ошибочный скан закрепил задание")
+    check(api.call(second_worker, scan_path, body={"code": code})["productId"] == product, "Корректная этикетка отклонена")
+    picked_task = next(row for row in api.call(second_worker, "/tasks?mine=true&status=OPEN") if row["id"] == picking["id"])
+    picked = confirm(api, picking, 3, role=second_worker, code=code)
+    check(employee(picked) == employee(picked_task), "Сканирование и подтверждение указали разных исполнителей")
     shortfall = task(api, "PICK", product, 2, source=second)
     error = confirm(api, shortfall, 2, code=code, status=409, error="INSUFFICIENT_STOCK")
     check(error["requestedQuantity"] == 2 and error["availableQuantity"] == 1, "Неверные данные о нехватке товара")
     check(snapshot(api, first, second, product) == (6, 1, 3), "Ожидались остатки 6/1 и три операции")
+    if second_worker == "WORKER2":
+        check(all(employee(done)) and all(employee(picked)), "У тестовых пользователей должно быть полное имя")
+        check(done["employeeId"] != picked["employeeId"], "Двум кладовщикам выдан один идентификатор")
+        journal = api.call("OPERATOR", "/operations")
+        for role, completed in (("WORKER", done), (second_worker, picked)):
+            own_rows = [row for row in journal if row["employeeId"] == completed["employeeId"]]
+            check(api.call(role, "/operations") == own_rows, "Личный журнал содержит чужие операции")
+            check({row["id"] for row in api.call(role, "/tasks?mine=true&status=DONE")} == {row["taskId"] for row in own_rows},
+                  "Личные выполненные задания не совпадают с журналом")
+            check(any(row["taskId"] == completed["id"] and employee(row) == employee(completed) for row in own_rows),
+                  "В журнале отсутствуют данные исполнителя")
+        print("Проверены одновременный старт, доступ двух кладовщиков и данные исполнителя в журнале")
     check(
         any(row["address"] == first and row["quantity"] == 6 for row in api.call("WORKER", f"/stock?productId={product}")),
         "В остатках нет альтернативной ячейки",
@@ -215,6 +277,7 @@ def main():
     parser.add_argument("base_url", help="Базовый URL склада с окончанием /hs/wms")
     parser.add_argument("--fixture", type=Path, default=Path(__file__).with_name("warehouse.json"),
                         help="Набор начальных остатков, по умолчанию warehouse.json из demo")
+    parser.add_argument("--two-workers", action="store_true", help="Проверить персональные задания с двумя кладовщиками")
     args = parser.parse_args()
     parsed = urlsplit(args.base_url)
     if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1")):
@@ -222,7 +285,7 @@ def main():
     if parsed.username or parsed.password or parsed.query or parsed.fragment or not parsed.hostname:
         parser.error("Укажите адрес без учётных данных, строки запроса и фрагмента")
     fixture = json.loads(args.fixture.read_text(encoding="utf-8-sig"))
-    warehouse_checks(Api(args.base_url), fixture)
+    warehouse_checks(Api(args.base_url, two_workers=args.two_workers), fixture)
 
 
 if __name__ == "__main__":
