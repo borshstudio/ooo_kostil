@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'operator_screen.dart';
@@ -18,32 +20,153 @@ class WarehouseConnection extends StatefulWidget {
 class _WarehouseConnectionState extends State<WarehouseConnection> {
   late String _address = widget.initialUrl;
   HttpWarehouseApi? _connected;
+  String _operator = '';
+  bool _shiftStarted = false;
+
+  void _signOut() {
+    if (!_shiftStarted) _connected?.close();
+    setState(() {
+      _connected = null;
+      _operator = '';
+      _shiftStarted = false;
+    });
+  }
+
+  @override
+  void dispose() {
+    if (!_shiftStarted) _connected?.close();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final api = _connected;
     if (api != null) {
-      return OperatorScreen(
-        api: api,
-        isDemo: false,
-        onDisconnect: () => setState(() => _connected = null),
-      );
+      if (!_shiftStarted) {
+        return _ShiftStart(
+          operatorName: _operator,
+          onStart: () => setState(() => _shiftStarted = true),
+          onCancel: _signOut,
+        );
+      }
+      return OperatorScreen(api: api, isDemo: false, onDisconnect: _signOut);
     }
     return _ConnectForm(
       address: _address,
-      onConnect: (api) => setState(() {
+      onConnect: (api, operatorName) => setState(() {
         _address = api.baseUrl.toString();
         _connected = api;
+        _operator = operatorName;
       }),
     );
   }
+}
+
+class _ShiftStart extends StatefulWidget {
+  const _ShiftStart({
+    required this.operatorName,
+    required this.onStart,
+    required this.onCancel,
+  });
+
+  final String operatorName;
+  final VoidCallback onStart;
+  final VoidCallback onCancel;
+
+  @override
+  State<_ShiftStart> createState() => _ShiftStartState();
+}
+
+class _ShiftStartState extends State<_ShiftStart> {
+  DateTime _time = DateTime.now();
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      setState(() => _time = DateTime.now());
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  String _pad(int value) => value.toString().padLeft(2, '0');
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('УмныйСклад'),
+      actions: const [ThemeToggle()],
+    ),
+    body: Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(AppSpace.xl),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: context.colors.surface,
+              border: Border.all(color: context.colors.border),
+              borderRadius: BorderRadius.circular(AppRadius.dialog),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpace.xxl),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Icon(
+                    Icons.schedule_rounded,
+                    color: context.colors.primaryStrong,
+                    size: 32,
+                  ),
+                  const SizedBox(height: AppSpace.l),
+                  Text(
+                    'Начало смены',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: AppSpace.s),
+                  Text(widget.operatorName, textAlign: TextAlign.center),
+                  const SizedBox(height: AppSpace.xl),
+                  Text(
+                    '${_pad(_time.hour)}:${_pad(_time.minute)}',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.displaySmall,
+                  ),
+                  Text(
+                    '${_pad(_time.day)}.${_pad(_time.month)}.${_time.year}',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: AppSpace.xl),
+                  FilledButton(
+                    onPressed: widget.onStart,
+                    child: const Text('Начать смену'),
+                  ),
+                  TextButton(
+                    onPressed: widget.onCancel,
+                    child: const Text('Отмена'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _ConnectForm extends StatefulWidget {
   const _ConnectForm({required this.address, required this.onConnect});
 
   final String address;
-  final ValueChanged<HttpWarehouseApi> onConnect;
+  final void Function(HttpWarehouseApi, String) onConnect;
 
   @override
   State<_ConnectForm> createState() => _ConnectFormState();
@@ -81,7 +204,7 @@ class _ConnectFormState extends State<_ConnectForm> {
       await api.cells();
       if (!mounted) return;
       _pending = null;
-      widget.onConnect(api);
+      widget.onConnect(api, _username.text.trim());
     } catch (error) {
       if (!mounted) return;
       api.close();

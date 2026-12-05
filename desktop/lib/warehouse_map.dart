@@ -337,12 +337,16 @@ class _CellTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fill = quantity != null
+    final fill = selected
+        ? context.colors.primary
+        : quantity != null
         ? context.colors.warningBg
         : cell.occupied
         ? context.colors.primaryContainer
-        : context.colors.surfaceAlt;
-    final foreground = context.colors.text;
+        : context.colors.surface;
+    final foreground = selected
+        ? context.colors.onPrimary
+        : context.colors.text;
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(7),
       side: BorderSide(
@@ -401,7 +405,9 @@ class _CellTile extends StatelessWidget {
                             Icon(
                               Icons.search_rounded,
                               size: 12,
-                              color: context.colors.warning,
+                              color: selected
+                                  ? foreground
+                                  : context.colors.warning,
                             ),
                           Text(
                             switch (count) {
@@ -426,7 +432,9 @@ class _CellTile extends StatelessWidget {
                         Text(
                           value > 0 ? '+$value' : '−${-value}',
                           style: TextStyle(
-                            color: value > 0
+                            color: selected
+                                ? foreground
+                                : value > 0
                                 ? context.colors.success
                                 : context.colors.danger,
                           ),

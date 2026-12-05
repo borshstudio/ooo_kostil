@@ -10,7 +10,7 @@ import 'warehouse_connection.dart';
 import 'ui_kit/warehouse_theme.dart';
 import 'ui_kit/theme_toggle.dart';
 
-const _themeKey = 'desktop.themeMode';
+const _themeKey = 'desktop.workbenchThemeMode';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,7 +23,7 @@ Future<void> main() async {
       api: demo ? DemoWarehouseApi() : null,
       isDemo: demo,
       initialUrl: buildUrl,
-      initialTheme: ThemeMode.values.asNameMap()[saved] ?? ThemeMode.light,
+      initialTheme: ThemeMode.values.asNameMap()[saved] ?? ThemeMode.dark,
       onThemeChanged: (mode) => preferences.setString(_themeKey, mode.name),
     ),
   );
@@ -35,7 +35,7 @@ class WarehouseApp extends StatefulWidget {
     required this.api,
     this.isDemo = false,
     this.initialUrl = '',
-    this.initialTheme = ThemeMode.light,
+    this.initialTheme = ThemeMode.dark,
     this.onThemeChanged,
   });
 

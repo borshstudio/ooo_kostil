@@ -34,7 +34,6 @@ class _OperatorScreenState extends State<OperatorScreen>
   final _query = TextEditingController();
   final _searchFocus = FocusNode();
   final _taskSearch = TextEditingController();
-  final _cellRevision = ValueNotifier(0);
   Timer? _poll;
   Timer? _debounce;
   List<WarehouseCell> _cells = [];
@@ -92,7 +91,6 @@ class _OperatorScreenState extends State<OperatorScreen>
     _query.dispose();
     _searchFocus.dispose();
     _taskSearch.dispose();
-    _cellRevision.dispose();
     widget.api.close();
     super.dispose();
   }
@@ -194,7 +192,6 @@ class _OperatorScreenState extends State<OperatorScreen>
           if (mounted) setState(() => _deltas = {});
         });
       }
-      _cellRevision.value++;
     } on ParallelWaitError<
       (WarehouseSnapshot?, List<StockPosition>?),
       (AsyncError?, AsyncError?)
@@ -281,7 +278,7 @@ class _OperatorScreenState extends State<OperatorScreen>
   String _message(Object error, String fallback) =>
       error is WarehouseApiException ? error.message : fallback;
 
-  Future<void> _selectCell(String address) async {
+  void _selectCell(String address) {
     setState(() {
       _address = address;
       _items = _snapshot?.contents[address];
@@ -289,29 +286,26 @@ class _OperatorScreenState extends State<OperatorScreen>
       _cellError = null;
     });
     if (_items == null) unawaited(_loadCell(address));
-    final issueTask = await showDialog<OperationType>(
-      context: context,
-      builder: (context) => ValueListenableBuilder<int>(
-        valueListenable: _cellRevision,
-        builder: (context, _, _) => _cellDialog(context, address),
-      ),
-    );
-    if (mounted && issueTask != null && _address == address) {
-      final items = _items ?? [];
-      final match = _product;
-      final product = items.length == 1
-          ? Product(items.single.productId, items.single.productName)
-          : null;
-      await _newTask(
-        address: address,
-        type: issueTask,
-        product: issueTask.requiresFrom
-            ? items.any((item) => item.productId == match?.id)
-                  ? match
-                  : product
-            : match,
-      );
+  }
+
+  void _clearCell() {
+    _cellRequest++;
+    setState(() {
+      _address = null;
+      _items = null;
+      _cellError = null;
+    });
+  }
+
+  void _startFromCell(String address, OperationType type) {
+    final items = _items ?? [];
+    var product = _product;
+    if (type.requiresFrom &&
+        !items.any((item) => item.productId == product?.id)) {
+      final item = items.length == 1 ? items.single : null;
+      product = item == null ? null : Product(item.productId, item.productName);
     }
+    unawaited(_newTask(address: address, type: type, product: product));
   }
 
   Future<void> _loadCell(String address) async {
@@ -330,7 +324,6 @@ class _OperatorScreenState extends State<OperatorScreen>
         () => _cellError = _message(error, 'Не удалось загрузить содержимое.'),
       );
     }
-    _cellRevision.value++;
   }
 
   void _scheduleSearch(String value) {
@@ -412,15 +405,16 @@ class _OperatorScreenState extends State<OperatorScreen>
     if (_taskOpen || _cells.isEmpty || _offline) return;
     _taskOpen = true;
     try {
-      final result = await showDialog<Object>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => TaskDialog(
-          api: widget.api,
-          cells: _cells,
-          address: address,
-          product: address == null ? product ?? _product : product,
-          initialType: type,
+      final result = await Navigator.of(context).push<Object>(
+        MaterialPageRoute(
+          builder: (_) => TaskDialog(
+            api: widget.api,
+            cells: _cells,
+            address: address,
+            product: address == null ? product ?? _product : product,
+            initialType: type,
+            asPage: true,
+          ),
         ),
       );
       if (!mounted || result == null) return;
@@ -458,6 +452,8 @@ class _OperatorScreenState extends State<OperatorScreen>
           _focusSearch,
       const SingleActivator(LogicalKeyboardKey.keyN, control: true): _newTask,
       const SingleActivator(LogicalKeyboardKey.f5): _manualRefresh,
+      if (_address != null && _section == _Section.map)
+        const SingleActivator(LogicalKeyboardKey.escape): _clearCell,
       for (final (key, section) in [
         (LogicalKeyboardKey.digit1, _Section.overview),
         (LogicalKeyboardKey.digit2, _Section.map),
@@ -635,7 +631,32 @@ class _OperatorScreenState extends State<OperatorScreen>
       const SizedBox(height: 14),
       _searchPanel(),
       const SizedBox(height: 14),
-      _mapPanel(),
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final address = _address;
+          final details = address == null
+              ? const _Panel(child: Text('Выберите ячейку на карте'))
+              : _cellPanel(context, address);
+          if (constraints.maxWidth < 850) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _mapPanel(),
+                const SizedBox(height: AppSpace.l),
+                details,
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _mapPanel()),
+              const SizedBox(width: AppSpace.l),
+              SizedBox(width: 300, child: details),
+            ],
+          );
+        },
+      ),
     ],
   );
 
@@ -976,7 +997,7 @@ class _OperatorScreenState extends State<OperatorScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Схема ячеек', style: _panelTitle),
+          const Text('Зоны склада', style: _panelTitle),
           const SizedBox(height: 12),
           if (_cells.isNotEmpty) ...[
             WarehouseMap(
@@ -998,18 +1019,26 @@ class _OperatorScreenState extends State<OperatorScreen>
     );
   }
 
-  Widget _cellDialog(BuildContext context, String address) {
+  Widget _cellPanel(BuildContext context, String address) {
     final cell = _cells.where((cell) => cell.address == address).firstOrNull;
     final items = _items;
-    return AlertDialog(
-      title: Text('Ячейка $address'),
-      scrollable: true,
-      content: SizedBox(
-        width: 410,
+    return KeyedSubtree(
+      key: const ValueKey('selected-cell-panel'),
+      child: _Panel(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
+            Row(
+              children: [
+                Expanded(child: Text('Ячейка $address', style: _panelTitle)),
+                IconButton(
+                  onPressed: _clearCell,
+                  tooltip: 'Закрыть',
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
             if (cell == null)
               const Text('Ячейка отсутствует на карте склада.')
             else ...[
@@ -1054,33 +1083,34 @@ class _OperatorScreenState extends State<OperatorScreen>
                   ),
               ],
             ],
+            const SizedBox(height: AppSpace.m),
+            Wrap(
+              spacing: AppSpace.s,
+              runSpacing: AppSpace.s,
+              children: [
+                OutlinedButton(
+                  onPressed: !_offline && items != null && items.isNotEmpty
+                      ? () => _startFromCell(address, OperationType.move)
+                      : null,
+                  child: const Text('Переместить отсюда'),
+                ),
+                OutlinedButton(
+                  onPressed: !_offline && items != null && items.isNotEmpty
+                      ? () => _startFromCell(address, OperationType.pick)
+                      : null,
+                  child: const Text('Отобрать отсюда'),
+                ),
+                FilledButton(
+                  onPressed: cell == null || _offline
+                      ? null
+                      : () => _startFromCell(address, OperationType.putaway),
+                  child: const Text('Разместить сюда'),
+                ),
+              ],
+            ),
           ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Закрыть'),
-        ),
-        OutlinedButton(
-          onPressed: !_offline && items != null && items.isNotEmpty
-              ? () => Navigator.pop(context, OperationType.move)
-              : null,
-          child: const Text('Переместить отсюда'),
-        ),
-        OutlinedButton(
-          onPressed: !_offline && items != null && items.isNotEmpty
-              ? () => Navigator.pop(context, OperationType.pick)
-              : null,
-          child: const Text('Отобрать отсюда'),
-        ),
-        FilledButton(
-          onPressed: cell == null || _offline
-              ? null
-              : () => Navigator.pop(context, OperationType.putaway),
-          child: const Text('Разместить сюда'),
-        ),
-      ],
     );
   }
 

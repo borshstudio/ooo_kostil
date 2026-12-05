@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_warehouse_desktop/main.dart';
+import 'package:smart_warehouse_desktop/task_dialog.dart';
 import 'package:smart_warehouse_desktop/warehouse.dart';
 import 'package:smart_warehouse_desktop/warehouse_api.dart';
 
@@ -222,7 +223,7 @@ void main() {
     await tester.tap(find.text('A-1-1'));
     await tester.pumpAndSettle();
     expect(find.text('Ячейка свободна.'), findsOneWidget);
-    await tester.tap(find.text('Закрыть'));
+    await tester.tap(find.byTooltip('Закрыть'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Журнал'));
@@ -259,7 +260,7 @@ void main() {
         'to': 'A-1-1',
       });
       expect(find.text('Задание DEMO-001 создано · Открыто'), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(TaskDialog), findsNothing);
       await tester.tap(find.text('A-1-1'));
       await tester.pumpAndSettle();
       expect(find.text('Ячейка свободна.'), findsOneWidget);
@@ -301,7 +302,13 @@ void main() {
         await tester.pump(const Duration(seconds: 5));
         await tester.pumpAndSettle();
         expect(find.text('A-1-1 · $first шт.'), findsOneWidget);
-        expect(find.widgetWithText(AlertDialog, '$first шт.'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('selected-cell-panel')),
+            matching: find.text('$first шт.'),
+          ),
+          findsOneWidget,
+        );
         if (second > 0) {
           expect(find.text('A-1-2 · $second шт.'), findsOneWidget);
         } else {
@@ -309,7 +316,7 @@ void main() {
         }
       }
 
-      await tester.tap(find.text('Закрыть'));
+      await tester.tap(find.byTooltip('Закрыть'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Журнал'));
       await tester.pumpAndSettle();
@@ -347,11 +354,9 @@ void main() {
 
       await tester.tap(find.text('A-1-3'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Разместить сюда'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Размещение'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Отбор').last);
+      final pick = find.text('Отобрать отсюда');
+      await tester.ensureVisible(pick);
+      await tester.tap(pick);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '20');
       await tester.pumpAndSettle();
@@ -359,7 +364,7 @@ void main() {
       expect(find.textContaining('В A-1-3 сейчас 12 шт.'), findsOneWidget);
       expect(api.submitted, isNull);
       final suggestion = find.descendant(
-        of: find.byType(AlertDialog),
+        of: find.byType(TaskDialog),
         matching: find.text('B-1-1 · 24 шт.'),
       );
       await tester.ensureVisible(suggestion);
