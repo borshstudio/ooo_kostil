@@ -71,6 +71,8 @@ class _OperatorScreenState extends State<OperatorScreen>
   int _failures = 0;
   bool _paused = false;
   bool get _offline => _failures >= 2;
+  Timer? _deltaTimer;
+  Map<String, int> _deltas = {};
 
   @override
   void initState() {
@@ -84,6 +86,7 @@ class _OperatorScreenState extends State<OperatorScreen>
     WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     _debounce?.cancel();
+    _deltaTimer?.cancel();
     _query.dispose();
     _taskSearch.dispose();
     _cellRevision.dispose();
@@ -142,6 +145,16 @@ class _OperatorScreenState extends State<OperatorScreen>
       ).wait;
       if (!mounted || _paused) return;
       final now = DateTime.now();
+      final previous = _snapshot;
+      final deltas = <String, int>{};
+      if (previous != null) {
+        int sum(List<CellItem>? items) =>
+            items?.fold<int>(0, (total, item) => total + item.quantity) ?? 0;
+        for (final entry in snapshot.contents.entries) {
+          final delta = sum(entry.value) - sum(previous.contents[entry.key]);
+          if (delta != 0) deltas[entry.key] = delta;
+        }
+      }
       setState(() {
         _snapshot = snapshot;
         _cells = snapshot.cells;
@@ -150,6 +163,7 @@ class _OperatorScreenState extends State<OperatorScreen>
         _lastUpdate = _journalUpdatedAt = _tasksUpdatedAt = now;
         _overviewError = _journalError = _tasksError = null;
         _failures = 0;
+        if (deltas.isNotEmpty) _deltas = deltas;
         if (_address case final address?) {
           _cellRequest++;
           _items = snapshot.contents[address];
@@ -171,6 +185,12 @@ class _OperatorScreenState extends State<OperatorScreen>
               recent;
         }
       });
+      if (deltas.isNotEmpty) {
+        _deltaTimer?.cancel();
+        _deltaTimer = Timer(const Duration(seconds: 5), () {
+          if (mounted) setState(() => _deltas = {});
+        });
+      }
       _cellRevision.value++;
     } on ParallelWaitError<
       (WarehouseSnapshot?, List<StockPosition>?),
@@ -908,6 +928,8 @@ class _OperatorScreenState extends State<OperatorScreen>
               cells: _cells,
               selectedAddress: _address,
               matches: _stock,
+              contents: _snapshot?.contents ?? const {},
+              deltas: _deltas,
               onSelect: _selectCell,
             ),
           ] else

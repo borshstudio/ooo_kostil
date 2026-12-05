@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'warehouse.dart';
 import 'ui_kit/warehouse_theme.dart';
 
-const _cellGap = 6.0;
-const _minCellWidth = 58.0;
+const _cellGap = AppSpace.s;
+const _minCellWidth = 72.0;
 
 class WarehouseMap extends StatelessWidget {
   const WarehouseMap({
@@ -15,12 +15,16 @@ class WarehouseMap extends StatelessWidget {
     required this.selectedAddress,
     required this.matches,
     required this.onSelect,
+    this.contents = const {},
+    this.deltas = const {},
   });
 
   final List<WarehouseCell> cells;
   final String? selectedAddress;
   final Map<String, int> matches;
   final ValueChanged<String> onSelect;
+  final Map<String, List<CellItem>> contents;
+  final Map<String, int> deltas;
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +57,11 @@ class WarehouseMap extends StatelessWidget {
               context.colors.primaryContainer,
               context.colors.primaryContainer,
             ),
-            _Legend('Найден товар', context.colors.bg, context.colors.success),
+            _Legend(
+              'Найден товар',
+              context.colors.warningBg,
+              context.colors.warning,
+            ),
           ],
         ),
         const SizedBox(height: 14),
@@ -90,6 +98,8 @@ class WarehouseMap extends StatelessWidget {
                               cells: zones[zone]!,
                               selectedAddress: selectedAddress,
                               matches: matches,
+                              contents: contents,
+                              deltas: deltas,
                               onSelect: onSelect,
                             ),
                           ),
@@ -142,6 +152,8 @@ class _Zone extends StatelessWidget {
     required this.selectedAddress,
     required this.matches,
     required this.onSelect,
+    required this.contents,
+    required this.deltas,
   });
 
   final String zone;
@@ -149,11 +161,19 @@ class _Zone extends StatelessWidget {
   final String? selectedAddress;
   final Map<String, int> matches;
   final ValueChanged<String> onSelect;
+  final Map<String, List<CellItem>> contents;
+  final Map<String, int> deltas;
 
   @override
   Widget build(BuildContext context) {
-    final rows = cells.map((cell) => cell.row).toSet().toList()..sort();
-    final columns = cells.map((cell) => cell.column).toSet().toList()..sort();
+    final rows = List.generate(
+      cells.map((cell) => cell.row).reduce(math.max),
+      (i) => i + 1,
+    );
+    final columns = List.generate(
+      cells.map((cell) => cell.column).reduce(math.max),
+      (i) => i + 1,
+    );
     final locations = {for (final cell in cells) (cell.row, cell.column): cell};
     final occupied = cells.where((cell) => cell.occupied).length;
     final fraction = occupied / cells.length;
@@ -259,7 +279,7 @@ class _Zone extends StatelessWidget {
                 if (column != columns.first) const SizedBox(width: _cellGap),
                 Expanded(
                   child: SizedBox(
-                    height: 42,
+                    height: 56,
                     child: _tile(locations[(row, column)]),
                   ),
                 ),
@@ -285,11 +305,15 @@ class _Zone extends StatelessWidget {
 
   Widget? _tile(WarehouseCell? cell) {
     if (cell == null) return null;
-    return _CellTile(
-      cell: cell,
-      selected: cell.address == selectedAddress,
-      quantity: matches[cell.address],
-      onTap: () => onSelect(cell.address),
+    return RepaintBoundary(
+      child: _CellTile(
+        cell: cell,
+        selected: cell.address == selectedAddress,
+        quantity: matches[cell.address],
+        items: contents[cell.address],
+        delta: deltas[cell.address],
+        onTap: () => onSelect(cell.address),
+      ),
     );
   }
 }
@@ -299,34 +323,53 @@ class _CellTile extends StatelessWidget {
     required this.cell,
     required this.selected,
     required this.quantity,
+    required this.items,
+    required this.delta,
     required this.onTap,
   });
 
   final WarehouseCell cell;
   final bool selected;
   final int? quantity;
+  final List<CellItem>? items;
+  final int? delta;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final fill = cell.occupied
+    final fill = quantity != null
+        ? context.colors.warningBg
+        : cell.occupied
         ? context.colors.primaryContainer
         : context.colors.surfaceAlt;
     final foreground = context.colors.text;
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(7),
       side: BorderSide(
-        color: quantity != null
-            ? context.colors.success
-            : selected
+        color: selected
             ? context.colors.text
-            : fill,
-        width: quantity != null || selected ? 2 : 1,
+            : quantity != null
+            ? context.colors.warning
+            : cell.occupied || delta != null
+            ? context.colors.primaryStrong
+            : context.colors.border,
+        width: selected
+            ? 3
+            : quantity != null || delta != null
+            ? 2
+            : 1,
       ),
     );
+    final total = items?.fold(0, (sum, item) => sum + item.quantity);
+    final count = quantity ?? total;
+    final positions = items?.length ?? 0;
+    final status = cell.occupied ? 'занята' : 'пуста';
+    final label =
+        'Ячейка ${cell.address}, $status${count == null ? '' : ', $count шт.'}';
     return Tooltip(
-      message: '${cell.address} · ${cell.occupied ? 'Занята' : 'Свободна'}',
+      message: label,
       child: Semantics(
+        label: label,
         button: true,
         selected: selected,
         child: Material(
@@ -351,14 +394,41 @@ class _CellTile extends StatelessWidget {
                           fontWeight: FontWeight.w800,
                         ),
                       ),
-                      if (quantity case final count?)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (quantity != null)
+                            Icon(
+                              Icons.search_rounded,
+                              size: 12,
+                              color: context.colors.warning,
+                            ),
+                          Text(
+                            switch (count) {
+                              null => '…',
+                              0 => '—',
+                              _ when quantity != null => '$count шт.',
+                              _ when positions > 1 =>
+                                '$count · $positions тов.',
+                              _ => '$count',
+                            },
+                            style: TextStyle(
+                              color: foreground,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (delta case final value?)
                         Text(
-                          '$count шт.',
+                          value > 0 ? '+$value' : '−${-value}',
                           style: TextStyle(
-                            color: cell.occupied
+                            color: value > 0
                                 ? context.colors.success
-                                : context.colors.textSecondary,
-                            fontSize: 10,
+                                : context.colors.danger,
                           ),
                         ),
                     ],
