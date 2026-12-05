@@ -21,7 +21,7 @@ function scrollPrototype(x, y, deltaY) {
   if (!deltaY) return;
   if (!x && !y && prototypePointer) ({x, y} = prototypePointer);
   let target = document.elementFromPoint(x, y);
-  const popup = target?.closest('.choice-popup:popover-open');
+  const popup = target?.closest('.choice-popup.is-open');
   if (popup) {
     target = popup;
   } else {
@@ -60,7 +60,9 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   }
   const popup = document.createElement('div');
   popup.className = 'choice-popup';
-  popup.setAttribute('popover', 'manual');
+  const nativePopover = typeof popup.showPopover === 'function';
+  if (nativePopover) popup.setAttribute('popover', 'manual');
+  else popup.hidden = true;
   const list = document.createElement('div');
   list.id = select.id + '-options';
   list.className = 'choice-list';
@@ -81,14 +83,15 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   select.after(wrapper);
   wrapper.append(trigger);
   if (searchable) wrapper.append(icon);
-  wrapper.append(popup);
+  // Older WebKit needs the fixed menu outside the clipped application frame.
+  (nativePopover ? wrapper : document.body).append(popup);
 
   let options = [];
   let matches = [];
   let active = -1;
   let filtering = false;
   let message = '';
-  const shown = () => popup.matches(':popover-open');
+  const shown = () => popup.classList.contains('is-open');
 
   function position() {
     const rect = trigger.getBoundingClientRect();
@@ -145,7 +148,9 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   function open() {
     if (shown()) return;
     position();
-    popup.showPopover();
+    if (nativePopover) popup.showPopover();
+    else popup.hidden = false;
+    popup.classList.add('is-open');
     trigger.setAttribute('aria-expanded', 'true');
     onOpen?.();
     render();
@@ -160,7 +165,11 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   }
 
   function close() {
-    if (shown()) popup.hidePopover();
+    if (shown()) {
+      if (nativePopover) popup.hidePopover();
+      else popup.hidden = true;
+      popup.classList.remove('is-open');
+    }
     trigger.setAttribute('aria-expanded', 'false');
     highlight(-1);
     filtering = false;
@@ -234,10 +243,10 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   // The Windows WebView can briefly lose window focus before delivering a mouse click.
   // A blur without a focus destination must leave the popup available for that click.
   trigger.addEventListener('blur', event => {
-    if (event.relatedTarget && !wrapper.contains(event.relatedTarget)) close();
+    if (event.relatedTarget && !wrapper.contains(event.relatedTarget) && !popup.contains(event.relatedTarget)) close();
   });
   document.addEventListener('pointerdown', event => {
-    if (shown() && !wrapper.contains(event.target)) close();
+    if (shown() && !wrapper.contains(event.target) && !popup.contains(event.target)) close();
   }, true);
   list.addEventListener('pointerdown', event => event.preventDefault());
   list.addEventListener('click', event => {

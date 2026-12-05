@@ -257,6 +257,7 @@ button.choice-trigger::after{content:'';position:absolute;right:15px;top:44%;wid
 .choice-icon{background:none;border:0;color:var(--mut);position:absolute;inset:0 4px 0 auto;width:36px;cursor:pointer}
 .choice-icon svg{width:16px;fill:none;stroke:currentColor;stroke-width:2}
 .choice-popup{position:fixed;inset:auto;margin:0;padding:4px;overflow:auto;overscroll-behavior:contain;background:var(--panel2);border:1px solid var(--line);border-radius:12px;color:var(--text);box-shadow:0 8px 20px var(--shadow)}
+.choice-popup:not([popover]){z-index:30}
 .choice-popup::-webkit-scrollbar{width:12px}
 .choice-popup::-webkit-scrollbar-track{background:transparent}
 .choice-popup::-webkit-scrollbar-thumb{background:var(--mut);background-clip:padding-box;border:3px solid transparent;border-radius:12px}

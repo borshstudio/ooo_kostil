@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_windows/webview_windows.dart';
 
 import 'operator_placement.dart';
@@ -56,7 +58,8 @@ class WarehousePrototype extends StatefulWidget {
 }
 
 class _WarehousePrototypeState extends State<WarehousePrototype> {
-  final _webView = WebviewController();
+  final _windowsView = Platform.isWindows ? WebviewController() : null;
+  WebViewController? _macView;
   StreamSubscription<dynamic>? _messages;
   HttpWarehouseApi? _api;
   bool _ready = false;
@@ -66,18 +69,20 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
   @override
   void initState() {
     super.initState();
-    WindowsClipboardHistory.instance.pasteInWebView = _paste;
+    if (_windowsView != null) {
+      WindowsClipboardHistory.instance.pasteInWebView = _paste;
+    }
     unawaited(_load());
   }
 
   Future<void> _pasteIntoField() async {
     if (!_ready || ModalRoute.of(context)?.isCurrent != true) return;
     try {
-      final editable = await _webView.executeScript('canPasteIntoField()');
+      final editable = await _windowsView!.executeScript('canPasteIntoField()');
       if (editable != true || !mounted) return;
       final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
       if (text == null || !mounted) return;
-      await _webView.executeScript('pasteIntoField(${_scriptJson(text)})');
+      await _windowsView.executeScript('pasteIntoField(${_scriptJson(text)})');
     } on PlatformException {
       // The WebView can close while the clipboard operation is in flight.
     }
@@ -87,7 +92,7 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
     if (!_ready || ModalRoute.of(context)?.isCurrent != true) return;
     try {
       final args = _scriptJson([position.dx, position.dy, deltaY]);
-      await _webView.executeScript('window.scrollPrototype?.(...$args)');
+      await _windowsView!.executeScript('window.scrollPrototype?.(...$args)');
     } on PlatformException {
       // The window can close before the event reaches WebView2.
     }
@@ -113,11 +118,13 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
         font.buffer.asUint8List(font.offsetInBytes, font.lengthInBytes),
       );
       if (!mounted) return;
-      await _webView.initialize();
-      if (!mounted) return;
-      await _webView.setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
-      if (!mounted) return;
-      _messages = _webView.webMessage.listen(_handleMessage);
+      final isMacOS = Platform.isMacOS;
+      final transport = isMacOS
+          ? 'const sendWarehouseRequest = payload => WarehouseBridge.postMessage(JSON.stringify(payload));'
+          : '''
+const sendWarehouseRequest = payload => window.chrome.webview.postMessage(payload);
+window.chrome.webview.addEventListener('message', event => window.receiveWarehouseResponse(event.data));
+''';
       final html = template
           .replaceFirst('/* WAREHOUSE_STYLES */', styles)
           .replaceFirst('/* LOCAL_FONT */', '''
@@ -135,13 +142,55 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
             '/* LIVE_ADAPTER */',
             widget.useMock
                 ? ''
-                : 'const initialServiceUrl = ${_scriptJson(widget.initialUrl)};\n$adapter',
+                : '''
+const initialServiceUrl = ${_scriptJson(widget.initialUrl)};
+const isMacOS = $isMacOS;
+$transport
+$adapter
+''',
           );
-      await _webView.loadStringContent(html);
+      final windowsView = _windowsView;
+      if (windowsView != null) {
+        await windowsView.initialize();
+        if (!mounted) return;
+        await windowsView.setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
+        if (!mounted) return;
+        _messages = windowsView.webMessage.listen(_handleMessage);
+        await windowsView.loadStringContent(html);
+      } else {
+        await _loadMacView(html);
+      }
       if (mounted) setState(() => _ready = true);
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
+  }
+
+  Future<void> _loadMacView(String html) async {
+    final controller = WebViewController();
+    await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+    await controller.setNavigationDelegate(
+      NavigationDelegate(
+        onNavigationRequest: (request) => request.url == 'about:blank'
+            ? NavigationDecision.navigate
+            : NavigationDecision.prevent,
+      ),
+    );
+    if (!widget.useMock) {
+      await controller.addJavaScriptChannel(
+        'WarehouseBridge',
+        onMessageReceived: (message) {
+          try {
+            unawaited(_handleMessage(jsonDecode(message.message)));
+          } on FormatException {
+            // Only JSON requests from the bundled interface are accepted.
+          }
+        },
+      );
+    }
+    if (!mounted) return;
+    _macView = controller;
+    await controller.loadHtmlString(html);
   }
 
   String _scriptJson(Object? value) =>
@@ -166,14 +215,20 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
     }
     if (!mounted) return;
     try {
-      await _webView.postWebMessage(
-        jsonEncode({
-          'id': id,
-          if (error == null) 'result': result else 'error': error,
-          'code': ?errorCode,
-          if (uncertain) 'uncertain': true,
-        }),
-      );
+      final response = _scriptJson({
+        'id': id,
+        if (error == null) 'result': result else 'error': error,
+        'code': ?errorCode,
+        if (uncertain) 'uncertain': true,
+      });
+      final windowsView = _windowsView;
+      if (windowsView != null) {
+        await windowsView.postWebMessage(response);
+      } else {
+        await _macView?.runJavaScript(
+          'window.receiveWarehouseResponse($response)',
+        );
+      }
     } on PlatformException {
       // The window can close while the response is being delivered.
     }
@@ -352,16 +407,18 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
     }
     unawaited(_messages?.cancel());
     _api?.close();
-    unawaited(_webView.dispose());
+    unawaited(_windowsView?.dispose());
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
     body: _failed
-        ? const Center(
+        ? Center(
             child: Text(
-              'Не удалось открыть интерфейс. Проверьте установленный Microsoft Edge WebView2.',
+              Platform.isWindows
+                  ? 'Не удалось открыть интерфейс. Проверьте установленный Microsoft Edge WebView2.'
+                  : 'Не удалось открыть интерфейс склада.',
             ),
           )
         : _ready
@@ -374,11 +431,13 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
                   actions: const [SizedBox.shrink()],
                 ),
               Expanded(
-                child: PrototypeScrollInput(
-                  onScroll: (position, deltaY) =>
-                      unawaited(_scroll(position, deltaY)),
-                  child: Webview(_webView),
-                ),
+                child: _windowsView != null
+                    ? PrototypeScrollInput(
+                        onScroll: (position, deltaY) =>
+                            unawaited(_scroll(position, deltaY)),
+                        child: Webview(_windowsView),
+                      )
+                    : WebViewWidget(controller: _macView!),
               ),
             ],
           )

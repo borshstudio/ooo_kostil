@@ -1,20 +1,19 @@
-/* Windows operator adapter for the screens in index.html. */
-const host = window.chrome.webview;
+/* Operator adapter for the screens in index.html. */
 const requests = new Map();
 let nextRequest = 0;
-host.addEventListener('message', ({data}) => {
+window.receiveWarehouseResponse = data => {
   const request = requests.get(data.id);
   if (!request) return;
   requests.delete(data.id);
   if (data.error) request.reject(Object.assign(new Error(data.error), {code:data.code, uncertain:data.uncertain}));
   else request.resolve(data.result);
-});
+};
 
 function callHost(action, args = {}) {
   const id = ++nextRequest;
   return new Promise((resolve, reject) => {
     requests.set(id, {resolve, reject});
-    host.postMessage({id, action, ...args});
+    sendWarehouseRequest({id, action, ...args});
   });
 }
 
@@ -62,10 +61,11 @@ function handleDialogKeys(dialog, close) {
       close();
     } else if (event.key === 'Tab') {
       const fields = [...dialog.querySelectorAll('button:not(:disabled), textarea')];
-      const edge = event.shiftKey ? fields[0] : fields.at(-1);
+      const last = fields[fields.length - 1];
+      const edge = event.shiftKey ? fields[0] : last;
       if (event.target !== edge) return;
       event.preventDefault();
-      (event.shiftKey ? fields.at(-1) : fields[0])?.focus();
+      (event.shiftKey ? last : fields[0])?.focus();
     }
   });
 }
@@ -224,8 +224,18 @@ function applyCells(cells) {
   if (S.active === 10) renderTools();
 }
 
+function groupCells(cells, field) {
+  const groups = new Map();
+  for (const cell of cells) {
+    const key = cell[field];
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(cell);
+  }
+  return groups;
+}
+
 renderMap = function () {
-  const zones = Map.groupBy(allCells, cell => cell.zone);
+  const zones = groupCells(allCells, 'zone');
   const warehouse = WHD[0];
   const label = mapError
     ? `${mapError}${lastUpdate ? ' Последнее обновление: ' + updated(lastUpdate) : ''}`
@@ -239,7 +249,7 @@ renderMap = function () {
   ].map(([label, amount]) => `<div class="stat"><small>${label}</small><b>${lastUpdate ? amount : '—'}</b></div>`).join('');
   renderControls(mapArea(), [...zones].map(([zone, cells], si) => {
     const count = cells.filter(c => c.occupied).length;
-    const rows = Map.groupBy(cells, cell => cell.row);
+    const rows = groupCells(cells, 'row');
     const columns = [...new Set(cells.map(c => c.column))].sort((a,b) => a-b);
     const displayColumns = rows.size === 1 ? Math.min(5, columns.length) : columns.length;
     const tiles = [...rows.values()].map(shelves => {
@@ -571,7 +581,9 @@ voiceDialog.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria
   <div class="mhead"><h3 id="voice-title">Голосовой ввод</h3><button class="xbtn" data-act="close-voice" aria-label="Закрыть">${ic('x')}</button></div>
   <label class="fl" for="voice-command">Команда</label>
   <textarea class="inp" id="voice-command" aria-describedby="voice-help"></textarea>
-  <p class="voice-help" id="voice-help">Нажмите Win + H и продиктуйте команду. Можно ввести её вручную.<br>
+  <p class="voice-help" id="voice-help">${isMacOS
+    ? 'Включите «Диктовку» в настройках клавиатуры macOS и нажмите её сочетание клавиш в поле. Команду можно ввести вручную.'
+    : 'Нажмите Win + H и продиктуйте команду. Можно ввести её вручную.'}<br>
     Пример: «Разместить десять коробок упаковочных в А один один».</p>
   <p class="dashnotice" id="voice-error" role="status"></p>
   <div class="mfoot"><button class="btn" data-act="apply-voice">Заполнить форму</button><button class="btn ghost" data-act="close-voice">Отмена</button></div>
