@@ -83,7 +83,11 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
 /* app shell */
 .shell{position:absolute;inset:0;display:flex}
 .side{width:236px;flex:none;background:#101011;border-right:1px solid var(--line);padding:24px 16px 20px;display:flex;flex-direction:column}
-.side h3{font-size:20px;font-weight:600;margin:0 0 18px;padding:0 8px 18px;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px;margin:0 0 16px;padding:0 8px 16px;border-bottom:1px solid var(--line)}
+.brand-mark{display:block;width:52px;height:auto;flex:none}
+.brand-base{fill:var(--text)}
+.brand-accent{fill:var(--acc)}
+.brand-name{color:var(--text);font-size:17px;font-weight:700;letter-spacing:-.02em;white-space:nowrap}
 .nav{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:10px;color:#cfcfd4;cursor:pointer;margin-bottom:4px;transition:.15s;font-size:14px}
 .nav:hover{background:#1b1b1d}
 .nav.on{background:#252528;color:#fff}
@@ -187,6 +191,9 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
 
 @media (max-width:900px){
   .side{width:180px;padding-inline:12px}
+  .brand{gap:8px;padding-inline:4px}
+  .brand-mark{width:42px}
+  .brand-name{font-size:15px}
   .content{padding-inline:18px}
   .whcards{grid-template-columns:repeat(2,minmax(0,1fr))}
 
@@ -194,7 +201,10 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
 @media (max-width:680px){
   .shell{flex-direction:column}
   .side{width:100%;padding:10px;display:flex;flex-direction:row;align-items:center;overflow:auto}
-  .side h3,.side .others small{display:none}
+  .brand{flex:none;margin:0 8px 0 0;padding:0 8px 0 0;border:0;border-right:1px solid var(--line)}
+  .brand-mark{width:34px}
+  .brand-name{position:absolute;clip-path:inset(50%)}
+  .side .others small{display:none}
   .side .others{display:flex;margin:0}
   .nav{gap:6px;white-space:nowrap;margin:0}
   .content{min-height:0}
@@ -303,8 +313,21 @@ const S={active:1,wh:0,selS:null,selC:null,ordTab:'active',selOrder:null,nextOrd
 
 /* ================= ПОСТРОЕНИЕ ЭКРАНОВ ================= */
 const NAV=[[3,'grid','Дашборд','dashboard'],[4,'wh','Склады','wh'],[5,'cart','Заказы','ord'],[6,'doc','Закупка','buy']];
+const brandMark = `<svg class="brand-mark" viewBox="175 72 472 377" aria-hidden="true" focusable="false">
+  <g class="brand-base">
+    <path d="M237 155 L263 115 H334 L292 421 H258 L294 155 Z M185 220 L209 177 H277 L243 421 H209 L236 220 Z"/>
+    <path d="M326 177 A176 176 0 0 1 535 87 L499 182 A79 79 0 0 0 404 220 Z"/>
+    <path d="M398 239 A78 78 0 0 0 528 302 L573 314 A126 126 0 0 1 391 350 A126 126 0 0 1 374 226 Z"/>
+    <path d="M417 371 Q434 380 451 381 L449 428 Q419 425 393 410 Z"/>
+  </g>
+  <g class="brand-accent">
+    <path d="M557 106 A176 176 0 0 1 636 190 L520 241 L504 225 Z"/>
+    <path d="M347 209 L374 226 A126 126 0 0 0 400 353 L380 383 A176 176 0 0 1 347 209 Z"/>
+    <path d="M583 317 L637 331 A176 176 0 0 1 460 439 L462 381 A126 126 0 0 0 583 317 Z"/>
+  </g>
+</svg>`;
 function shell(on,inner){
-  return `<div class="shell"><aside class="side"><h3>Панель склада</h3>
+  return `<div class="shell"><aside class="side"><div class="brand">${brandMark}<span class="brand-name">УмныйСклад</span></div>
     ${NAV.map(([n,i,l,k])=>`<button type="button" class="nav ${k===on?'on':''}" data-nav="${n}" ${k===on?'aria-current="page"':''}>${ic(i)}<span>${l}</span></button>`).join('')}
     <div class="others"><small>Прочее</small><button type="button" class="nav" data-nav="1">${ic('out')}<span>Выход</span></button></div>
   </aside><section class="content">${inner}</section></div>`;
