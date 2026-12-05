@@ -84,4 +84,22 @@
       <handler>OpeningPOST</handler>
     </methods>
   </urlTemplates>
+  <urlTemplates uuid="d396e4df-dfb4-43ed-b770-435cc8459e77">
+    <name>Start</name>
+    <template>/tasks/{id}/start</template>
+    <methods uuid="dd06c26b-6808-4c3c-abf1-03042aeb6efd">
+      <name>POST</name>
+      <httpMethod>POST</httpMethod>
+      <handler>StartPOST</handler>
+    </methods>
+  </urlTemplates>
+  <urlTemplates uuid="814b16bd-ccb2-4bb2-b78f-fea836895e28">
+    <name>Barcodes</name>
+    <template>/admin/barcodes</template>
+    <methods uuid="c4fb45ac-859d-48b2-ab60-579625070988">
+      <name>POST</name>
+      <httpMethod>POST</httpMethod>
+      <handler>BarcodesPOST</handler>
+    </methods>
+  </urlTemplates>
 </mdclass:HTTPService>
