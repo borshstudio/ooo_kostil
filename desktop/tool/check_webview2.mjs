@@ -295,6 +295,19 @@ try {
     await waitText(optionAt('live-product', 0), box.name);
     await until('Product list must contain a scrollable catalog', () =>
       inspect(q('#live-product-options') + '.children.length === ' + products.length));
+    const productScroll = 'document.querySelector("#live-product-options").parentElement';
+    const wheelAtOrigin = delta => inspect('document.elementFromPoint(0, 0).dispatchEvent(' +
+      'new WheelEvent("wheel", {bubbles:true, cancelable:true, deltaY:' + delta + '}))');
+    await inspect(`{
+      const row = ${q(optionAt('live-product', 0))};
+      const {x, y} = row.getBoundingClientRect();
+      row.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, clientX:x + 8, clientY:y + 8}));
+    }`);
+    await wheelAtOrigin(400);
+    const scrolled = await inspect(productScroll + '.scrollTop');
+    assert.ok(scrolled >= 100 && scrolled <= 150);
+    await wheelAtOrigin(-400);
+    assert.equal(await inspect(productScroll + '.scrollTop'), 0);
     await windowBlur('#live-product-choice');
     await pointerClick(optionAt('live-product', 0));
     assert.equal(await inspect(q('#live-product-choice') + '.value'), box.name);

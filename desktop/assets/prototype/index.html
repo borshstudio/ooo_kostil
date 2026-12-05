@@ -244,7 +244,11 @@ button.choice-trigger{cursor:pointer;padding-right:36px;background:var(--panel2)
 button.choice-trigger::after{content:'';position:absolute;right:15px;top:44%;width:7px;height:7px;border:solid var(--mut);border-width:0 2px 2px 0;transform:rotate(45deg)}
 .choice-icon{background:none;border:0;color:var(--mut);position:absolute;inset:0 4px 0 auto;width:36px;cursor:pointer}
 .choice-icon svg{width:16px;fill:none;stroke:currentColor;stroke-width:2}
-.choice-popup{position:fixed;inset:auto;margin:0;padding:4px;overflow:auto;background:var(--panel2);border:1px solid var(--line);border-radius:12px;color:var(--text);box-shadow:0 10px 24px #0008}
+.choice-popup{position:fixed;inset:auto;margin:0;padding:4px;overflow:auto;overscroll-behavior:contain;background:var(--panel2);border:1px solid var(--line);border-radius:12px;color:var(--text);color-scheme:dark;box-shadow:0 10px 24px #0008}
+.choice-popup::-webkit-scrollbar{width:12px}
+.choice-popup::-webkit-scrollbar-track{background:transparent}
+.choice-popup::-webkit-scrollbar-thumb{background:var(--mut);background-clip:padding-box;border:3px solid transparent;border-radius:12px}
+.choice-popup::-webkit-scrollbar-thumb:hover{background-color:var(--text)}
 .choice-list{overflow:visible}
 .choice-list [role=option]{padding:9px 10px;border-radius:7px;cursor:pointer;line-height:1.35;overflow-wrap:anywhere}
 .choice-list [aria-selected=true]{color:var(--acc2)}

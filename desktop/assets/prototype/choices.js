@@ -5,6 +5,25 @@ const normalizeChoice = text => text.toLocaleLowerCase('ru').replaceAll('ё', '�
 const normalizeAddress = text => normalizeChoice(text).replace(/^[аa]/, 'a')
   .replace(/^[бвb]/, 'b').replaceAll(' ', '');
 
+// The Windows composition host forwards wheel events at the origin. Use the
+// last pointer position to recover the scroll target for an open choice.
+let choicePointer = null;
+document.addEventListener('pointermove', event => {
+  choicePointer = {x:event.clientX, y:event.clientY};
+}, {passive:true});
+document.addEventListener('pointerleave', () => { choicePointer = null; });
+document.addEventListener('wheel', event => {
+  if (event.clientX || event.clientY || event.ctrlKey || !event.deltaY || !choicePointer) return;
+  const {x, y} = choicePointer;
+  const popup = document.elementFromPoint(x, y)?.closest('.choice-popup');
+  if (!popup?.matches(':popover-open') || popup.scrollHeight <= popup.clientHeight) return;
+  event.preventDefault();
+  // The host inflates pixel wheel deltas. Keep a notch close to three rows.
+  const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 :
+    event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? popup.clientHeight : 0.3;
+  popup.scrollTop += event.deltaY * unit;
+}, {capture:true, passive:false});
+
 function mountChoice(select, {searchable = false, placeholder, normalize = normalizeChoice, onOpen} = {}) {
   const wrapper = document.createElement('div');
   wrapper.className = 'choice';
@@ -30,7 +49,7 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   popup.setAttribute('popover', 'manual');
   const list = document.createElement('div');
   list.id = select.id + '-options';
-  list.className = 'choice-list scroll';
+  list.className = 'choice-list';
   list.setAttribute('role', 'listbox');
   list.setAttribute('aria-label', name);
   trigger.setAttribute('aria-controls', list.id);
@@ -103,7 +122,7 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
       return row;
     });
     list.replaceChildren(...rows);
-    list.scrollTop = 0;
+    popup.scrollTop = 0;
     status.textContent = !options.length && message ? message : 'Ничего не найдено';
     status.hidden = Boolean(matches.length);
     highlight(-1);
