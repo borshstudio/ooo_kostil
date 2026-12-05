@@ -90,6 +90,8 @@ curl.exe --user operator "https://wms.example.test/demo/hs/wms/cells/A-1-1"
 
 `employeeId` — UUID учётной записи 1С. `employeeLastName` и `employeeFirstName` сохраняются при назначении из поля «Полное имя» в формате `Фамилия Имя [Отчество]`. Если в учётной записи меньше двух слов, оба поля имени равны `null`. У свободного задания и у старой операции без установленного исполнителя все три поля равны `null`.
 
+`startedAt` — время первого взятия задания в работу в UTC, в формате ISO 8601. 1С сохраняет его при успешном `start` или при успешном сканировании, которое закрепляет свободное задание на отбор. Повторный `start` сохраняет прежнее время. У нового задания, старой записи без времени начала и задания, подтверждённого сразу, значение равно `null`.
+
 ~~~json
 [
   {
@@ -102,6 +104,7 @@ curl.exe --user operator "https://wms.example.test/demo/hs/wms/cells/A-1-1"
     "actualQty": null,
     "from": "A-1-2",
     "to": null,
+    "startedAt": null,
     "employeeId": null,
     "employeeLastName": null,
     "employeeFirstName": null
@@ -153,6 +156,7 @@ Content-Type: application/json
   "actualQty": null,
   "from": "A-1-2",
   "to": null,
+  "startedAt": "2026-12-04T16:57:35Z",
   "employeeId": "e2793c24-9546-474f-8fd5-397dbd89cc62",
   "employeeLastName": "Иванов",
   "employeeFirstName": "Алексей"
@@ -200,6 +204,7 @@ Idempotency-Key: 8ae6551f-5b58-439d-8761-0c0367e973d7
   "actualQty": 3,
   "from": "A-1-2",
   "to": null,
+  "startedAt": "2026-12-04T16:57:35Z",
   "employeeId": "e2793c24-9546-474f-8fd5-397dbd89cc62",
   "employeeLastName": "Иванов",
   "employeeFirstName": "Алексей"
