@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'warehouse_simulation.dart';
 import 'placement_planner.dart';
-import 'warehouse_theme.dart';
+import 'ui_kit/warehouse_theme.dart';
 
 class WarehouseSimulationScreen extends StatefulWidget {
   const WarehouseSimulationScreen({super.key});
@@ -68,9 +68,7 @@ class _WarehouseSimulationScreenState extends State<WarehouseSimulationScreen> {
       body: ListView(
         padding: const EdgeInsets.all(24),
         children: [
-          const Text(
-            'Симуляция на тестовых данных. Одна ячейка хранит один товар.',
-          ),
+          Text('Симуляция на тестовых данных. Одна ячейка хранит один товар.'),
           const SizedBox(height: 16),
           Wrap(
             spacing: 16,
@@ -146,7 +144,7 @@ class _WarehouseSimulationScreenState extends State<WarehouseSimulationScreen> {
                 ),
               ],
             ),
-            const Text(
+            Text(
               'Эти заказы уже открыты при поступлении партии. Верхняя полка доступна только с техникой.',
             ),
           ],
@@ -205,11 +203,11 @@ class _WarehouseSimulationScreenState extends State<WarehouseSimulationScreen> {
             },
           ),
           const SizedBox(height: 12),
-          const Text(
+          Text(
             'Посещение — один адрес за одно выполненное событие. '
             'Правило отбора общее для всех стратегий. '
             'При нехватке товара или места событие пропускается целиком.',
-            style: TextStyle(color: secondaryText),
+            style: TextStyle(color: context.colors.textSecondary),
           ),
         ],
       ),
@@ -230,8 +228,8 @@ class _SimulationBoard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: panelSurface,
-        border: Border.all(color: panelBorder),
+        color: context.colors.surface,
+        border: Border.all(color: context.colors.border),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
@@ -281,14 +279,14 @@ class _SimulationBoard extends StatelessWidget {
               'План на открытые заказы: посещений ${advice.visits}, из них наверху ${advice.highVisits}, отборов из резерва ${advice.reservePicks}. Невыполнимых заказов: ${advice.missed}. ${advice.comparison}',
             ),
           if (last == null)
-            const Text(
+            Text(
               'Начальные остатки',
-              style: TextStyle(color: secondaryText),
+              style: TextStyle(color: context.colors.textSecondary),
             )
           else ...[
             Text(
               last.event.label,
-              style: const TextStyle(color: secondaryText),
+              style: TextStyle(color: context.colors.textSecondary),
             ),
             Text(
               last.completed
@@ -298,7 +296,11 @@ class _SimulationBoard extends StatelessWidget {
                         )
                         .join('   /   ')
                   : 'Пропущено · ${last.event.isPutaway ? 'места не хватает на' : 'не хватает'} ${last.shortage} шт.',
-              style: TextStyle(color: last.completed ? teal : amber),
+              style: TextStyle(
+                color: last.completed
+                    ? context.colors.success
+                    : context.colors.warning,
+              ),
             ),
           ],
         ],
@@ -322,29 +324,39 @@ class _CellTile extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(8),
     decoration: BoxDecoration(
-      color: visit == null ? insetSurface : accentDeep,
-      border: Border.all(color: visit == null ? panelBorder : accent),
+      color: visit == null
+          ? context.colors.surfaceAlt
+          : context.colors.primaryContainer,
+      border: Border.all(
+        color: visit == null
+            ? context.colors.border
+            : context.colors.primaryStrong,
+      ),
       borderRadius: BorderRadius.circular(8),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (cell.high)
-          const Text(
+          Text(
             'Верх · резерв',
-            style: TextStyle(color: amber, fontSize: 11),
+            style: TextStyle(color: context.colors.warning, fontSize: 11),
           ),
         Text(cell.address, style: const TextStyle(fontWeight: FontWeight.bold)),
         Text(
           cell.product?.label ?? 'Пусто',
-          style: const TextStyle(color: secondaryText),
+          style: TextStyle(color: context.colors.textSecondary),
         ),
         Text('${cell.quantity}/${cell.capacity} шт.'),
         Text(
           visit == null
               ? '—'
               : '${isPutaway ? '+' : '−'}${visit!.quantity} шт.',
-          style: TextStyle(color: visit == null ? secondaryText : accent),
+          style: TextStyle(
+            color: visit == null
+                ? context.colors.textSecondary
+                : context.colors.primaryStrong,
+          ),
         ),
       ],
     ),

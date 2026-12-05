@@ -1,11 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'operator_screen.dart';
 import 'warehouse_api.dart';
 import 'warehouse_connection.dart';
-import 'warehouse_theme.dart';
+import 'ui_kit/warehouse_theme.dart';
+import 'ui_kit/theme_toggle.dart';
 
-void main() {
+const _themeKey = 'desktop.themeMode';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final preferences = SharedPreferencesAsync();
+  final saved = await preferences.getString(_themeKey);
   const demo = bool.fromEnvironment('USE_MOCK');
   const buildUrl = String.fromEnvironment('BASE_URL');
   runApp(
@@ -13,21 +23,41 @@ void main() {
       api: demo ? DemoWarehouseApi() : null,
       isDemo: demo,
       initialUrl: buildUrl,
+      initialTheme: ThemeMode.values.asNameMap()[saved] ?? ThemeMode.light,
+      onThemeChanged: (mode) => preferences.setString(_themeKey, mode.name),
     ),
   );
 }
 
-class WarehouseApp extends StatelessWidget {
+class WarehouseApp extends StatefulWidget {
   const WarehouseApp({
     super.key,
     required this.api,
     this.isDemo = false,
     this.initialUrl = '',
+    this.initialTheme = ThemeMode.light,
+    this.onThemeChanged,
   });
 
   final WarehouseApi? api;
   final bool isDemo;
   final String initialUrl;
+  final ThemeMode initialTheme;
+  final Future<void> Function(ThemeMode mode)? onThemeChanged;
+
+  @override
+  State<WarehouseApp> createState() => _WarehouseAppState();
+}
+
+class _WarehouseAppState extends State<WarehouseApp> {
+  late ThemeMode _mode = widget.initialTheme;
+
+  void _setTheme(ThemeMode mode) {
+    if (_mode == mode) return;
+    setState(() => _mode = mode);
+    final save = widget.onThemeChanged;
+    if (save != null) unawaited(save(mode));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -35,32 +65,60 @@ class WarehouseApp extends StatelessWidget {
       title: 'УмныйСклад',
       debugShowCheckedModeBanner: false,
       theme: warehouseTheme(),
+      darkTheme: warehouseTheme(Brightness.dark),
+      themeMode: _mode,
+      themeAnimationDuration:
+          MediaQuery.maybeDisableAnimationsOf(context) == true
+          ? Duration.zero
+          : const Duration(milliseconds: 200),
+      themeAnimationCurve: Curves.easeOutCubic,
       builder: (context, child) {
-        if (!isDemo) return child!;
-        final colors = Theme.of(context).colorScheme;
-        return Column(
-          children: [
-            Material(
-              color: colors.error,
-              child: Semantics(
-                liveRegion: true,
-                child: SizedBox(
-                  width: double.infinity,
-                  child: Text(
-                    'Тестовые данные, не 1С',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: colors.onError),
-                  ),
-                ),
+        final content = widget.isDemo ? _mockBanner(context, child!) : child!;
+        return AppThemeScope(
+          mode: _mode,
+          onChanged: _setTheme,
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(
+                LogicalKeyboardKey.keyL,
+                control: true,
+                shift: true,
+              ): () => _setTheme(
+                Theme.of(context).brightness == Brightness.dark
+                    ? ThemeMode.light
+                    : ThemeMode.dark,
               ),
-            ),
-            Expanded(child: child!),
-          ],
+            },
+            child: content,
+          ),
         );
       },
-      home: api != null
-          ? OperatorScreen(api: api!, isDemo: isDemo)
-          : WarehouseConnection(initialUrl: initialUrl),
+      home: widget.api != null
+          ? OperatorScreen(api: widget.api!, isDemo: widget.isDemo)
+          : WarehouseConnection(initialUrl: widget.initialUrl),
+    );
+  }
+
+  Widget _mockBanner(BuildContext context, Widget child) {
+    final colors = context.colors;
+    return Column(
+      children: [
+        Material(
+          color: colors.danger,
+          child: Semantics(
+            liveRegion: true,
+            child: SizedBox(
+              width: double.infinity,
+              child: Text(
+                'Тестовые данные, не 1С',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: colors.onDanger),
+              ),
+            ),
+          ),
+        ),
+        Expanded(child: child),
+      ],
     );
   }
 }

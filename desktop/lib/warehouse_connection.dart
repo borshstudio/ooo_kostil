@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'operator_screen.dart';
 import 'warehouse_api.dart';
 import 'warehouse_simulation_screen.dart';
-import 'warehouse_theme.dart';
+import 'ui_kit/warehouse_theme.dart';
+import 'ui_kit/theme_toggle.dart';
 
 class WarehouseConnection extends StatefulWidget {
   const WarehouseConnection({super.key, required this.initialUrl});
@@ -103,8 +104,8 @@ class _ConnectFormState extends State<_ConnectForm> {
           child: Container(
             padding: const EdgeInsets.all(24),
             decoration: BoxDecoration(
-              color: panelSurface,
-              border: Border.all(color: panelBorder),
+              color: context.colors.surface,
+              border: Border.all(color: context.colors.border),
               borderRadius: BorderRadius.circular(14),
             ),
             child: Form(
@@ -112,9 +113,16 @@ class _ConnectFormState extends State<_ConnectForm> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    'Подключение к 1С',
-                    style: Theme.of(context).textTheme.headlineSmall,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Подключение к 1С',
+                          style: Theme.of(context).textTheme.headlineSmall,
+                        ),
+                      ),
+                      const ThemeToggle(),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   const Text(

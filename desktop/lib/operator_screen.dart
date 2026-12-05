@@ -8,7 +8,8 @@ import 'warehouse.dart';
 import 'warehouse_api.dart';
 import 'warehouse_map.dart';
 import 'warehouse_simulation_screen.dart';
-import 'warehouse_theme.dart';
+import 'ui_kit/warehouse_theme.dart';
+import 'ui_kit/theme_toggle.dart';
 
 class OperatorScreen extends StatefulWidget {
   const OperatorScreen({
@@ -416,7 +417,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
                                 tooltip: 'Закрыть уведомление',
                                 onPressed: () =>
                                     setState(() => _lastTask = null),
-                                icon: const Icon(Icons.close, size: 18),
+                                icon: Icon(Icons.close, size: 18),
                               ),
                             ],
                           ),
@@ -458,9 +459,9 @@ class _OperatorScreenState extends State<OperatorScreen> {
 
   Widget _header() => Container(
     padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
-    decoration: const BoxDecoration(
-      color: navigationSurface,
-      border: Border(bottom: BorderSide(color: panelBorder)),
+    decoration: BoxDecoration(
+      color: context.colors.surface,
+      border: Border(bottom: BorderSide(color: context.colors.border)),
     ),
     child: Row(
       children: [
@@ -479,29 +480,32 @@ class _OperatorScreenState extends State<OperatorScreen> {
                 : _lastUpdate == null
                 ? 'Подключение'
                 : '1С на связи',
-            color: _overviewError != null ? amber : teal,
+            color: _overviewError != null
+                ? context.colors.warning
+                : context.colors.success,
           ),
         const SizedBox(width: 8),
+        const ThemeToggle(),
         IconButton(
           tooltip: 'Виртуальный склад',
           onPressed: () => WarehouseSimulationScreen.open(context),
-          icon: const Icon(Icons.science_outlined),
+          icon: Icon(Icons.science_outlined),
         ),
         IconButton(
           tooltip: 'Обновить данные',
           onPressed: _refreshing ? null : _refresh,
-          icon: const Icon(Icons.refresh),
+          icon: Icon(Icons.refresh),
         ),
         if (widget.onDisconnect != null)
           IconButton(
             tooltip: 'Отключиться от 1С',
             onPressed: widget.onDisconnect,
-            icon: const Icon(Icons.logout),
+            icon: Icon(Icons.logout),
           ),
         const SizedBox(width: 6),
         FilledButton.icon(
           onPressed: _cells.isEmpty ? null : () => _newTask(),
-          icon: const Icon(Icons.add, size: 19),
+          icon: Icon(Icons.add, size: 19),
           label: const Text('Новое задание'),
         ),
       ],
@@ -526,14 +530,14 @@ class _OperatorScreenState extends State<OperatorScreen> {
         'Занятые ячейки',
         _lastUpdate == null ? null : occupied,
         Icons.warehouse_outlined,
-        teal,
+        context.colors.success,
         _Section.map,
       ),
       (
         'Свободные ячейки',
         _lastUpdate == null ? null : _cells.length - occupied,
         Icons.grid_view_rounded,
-        secondaryText,
+        context.colors.textSecondary,
         _Section.map,
       ),
       (
@@ -542,7 +546,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
             ? _tasks.where((task) => task.isOpen).length
             : null,
         Icons.pending_actions_outlined,
-        accent,
+        context.colors.primaryStrong,
         _Section.tasks,
       ),
       (
@@ -551,7 +555,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
             ? _tasks.where((task) => task.isDone).length
             : null,
         Icons.task_alt_rounded,
-        amber,
+        context.colors.warning,
         _Section.tasks,
       ),
     ];
@@ -785,12 +789,12 @@ class _OperatorScreenState extends State<OperatorScreen> {
     onChanged: _scheduleSearch,
     decoration: InputDecoration(
       labelText: 'Поиск товара по названию',
-      prefixIcon: const Icon(Icons.search),
+      prefixIcon: Icon(Icons.search),
       suffixIcon: _query.text.isEmpty
           ? null
           : IconButton(
               tooltip: 'Очистить поиск',
-              icon: const Icon(Icons.close),
+              icon: Icon(Icons.close),
               onPressed: () {
                 _query.clear();
                 _scheduleSearch('');
@@ -892,7 +896,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
             else ...[
               Text(
                 'Зона ${cell.zone} · Ряд ${cell.row} · Полка ${cell.column}',
-                style: const TextStyle(color: secondaryText),
+                style: TextStyle(color: context.colors.textSecondary),
               ),
               const SizedBox(height: 14),
               if (_cellError case final error?) ...[
@@ -941,7 +945,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
         ),
         FilledButton.icon(
           onPressed: cell == null ? null : () => Navigator.pop(context, true),
-          icon: const Icon(Icons.add, size: 18),
+          icon: Icon(Icons.add, size: 18),
           label: const Text('Выдать задание'),
         ),
       ],
@@ -1063,8 +1067,8 @@ class _Panel extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(18),
     decoration: BoxDecoration(
-      color: panelSurface,
-      border: Border.all(color: panelBorder),
+      color: context.colors.surface,
+      border: Border.all(color: context.colors.border),
       borderRadius: BorderRadius.circular(12),
     ),
     child: child,
@@ -1090,10 +1094,10 @@ class _MetricCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(12),
-      side: const BorderSide(color: panelBorder),
+      side: BorderSide(color: context.colors.border),
     );
     return Material(
-      color: panelSurface,
+      color: context.colors.surface,
       shape: shape,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -1110,8 +1114,8 @@ class _MetricCard extends StatelessWidget {
                       label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: secondaryText,
+                      style: TextStyle(
+                        color: context.colors.textSecondary,
                         fontSize: 12,
                       ),
                     ),
@@ -1155,8 +1159,8 @@ class _ConnectionBadge extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
     decoration: BoxDecoration(
-      color: insetSurface,
-      border: Border.all(color: panelBorder),
+      color: context.colors.surfaceAlt,
+      border: Border.all(color: context.colors.border),
       borderRadius: BorderRadius.circular(6),
     ),
     child: Row(
@@ -1164,7 +1168,10 @@ class _ConnectionBadge extends StatelessWidget {
       children: [
         Icon(Icons.circle, size: 6, color: color),
         const SizedBox(width: 7),
-        Text(label, style: const TextStyle(color: secondaryText, fontSize: 12)),
+        Text(
+          label,
+          style: TextStyle(color: context.colors.textSecondary, fontSize: 12),
+        ),
       ],
     ),
   );
@@ -1180,7 +1187,7 @@ class _Notice extends StatelessWidget {
   Widget build(BuildContext context) => _Panel(
     child: Row(
       children: [
-        Icon(icon, size: 20, color: accent),
+        Icon(icon, size: 20, color: context.colors.primaryStrong),
         const SizedBox(width: 10),
         Expanded(child: Text(text)),
         action,
@@ -1196,12 +1203,12 @@ class _Navigation extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 1050;
+    final wide = MediaQuery.sizeOf(context).width >= 1280;
     return Container(
-      width: wide ? 198 : 64,
-      decoration: const BoxDecoration(
-        color: navigationSurface,
-        border: Border(right: BorderSide(color: panelBorder)),
+      width: wide ? 220 : 64,
+      decoration: BoxDecoration(
+        color: context.colors.surface,
+        border: Border(right: BorderSide(color: context.colors.border)),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 16),
       child: Column(
@@ -1219,23 +1226,23 @@ class _Navigation extends StatelessWidget {
                   right: wide ? 9 : 0,
                 ),
                 decoration: BoxDecoration(
-                  color: accent,
+                  color: context.colors.primary,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.warehouse_outlined,
-                  color: onAccent,
+                  color: context.colors.onPrimary,
                   size: 21,
                 ),
               ),
               if (wide)
-                const Flexible(
+                Flexible(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
                       'УмныйСклад',
                       style: TextStyle(
-                        color: primaryText,
+                        color: context.colors.text,
                         fontWeight: FontWeight.w800,
                         fontSize: 17,
                       ),
@@ -1245,46 +1252,57 @@ class _Navigation extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 20),
-          const Divider(height: 1, color: panelBorder),
+          Divider(height: 1, color: context.colors.border),
           const SizedBox(height: 10),
           Expanded(
             child: ListView(
               padding: EdgeInsets.zero,
               children: [
                 for (final target in _Section.values) ...[
-                  _item(wide, target),
+                  _item(context, wide, target),
                   const SizedBox(height: 5),
                 ],
               ],
             ),
           ),
-          const Divider(height: 20, color: panelBorder),
+          Divider(height: 20, color: context.colors.border),
           if (wide)
-            const Row(
+            Row(
               children: [
                 SizedBox(width: 10),
-                Icon(Icons.badge_outlined, size: 18, color: secondaryText),
+                Icon(
+                  Icons.badge_outlined,
+                  size: 18,
+                  color: context.colors.textSecondary,
+                ),
                 SizedBox(width: 8),
                 Flexible(
                   child: Text(
                     'Оператор склада',
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: secondaryText, fontSize: 12),
+                    style: TextStyle(
+                      color: context.colors.textSecondary,
+                      fontSize: 12,
+                    ),
                   ),
                 ),
               ],
             )
           else
-            const Tooltip(
+            Tooltip(
               message: 'Оператор склада',
-              child: Icon(Icons.badge_outlined, size: 18, color: secondaryText),
+              child: Icon(
+                Icons.badge_outlined,
+                size: 18,
+                color: context.colors.textSecondary,
+              ),
             ),
         ],
       ),
     );
   }
 
-  Widget _item(bool wide, _Section target) {
+  Widget _item(BuildContext context, bool wide, _Section target) {
     final selected = target == section;
     final label = target.label;
     return Tooltip(
@@ -1293,8 +1311,10 @@ class _Navigation extends StatelessWidget {
         selected: selected,
         child: TextButton(
           style: TextButton.styleFrom(
-            backgroundColor: selected ? accentDeep : null,
-            foregroundColor: selected ? accent : secondaryText,
+            backgroundColor: selected ? context.colors.primaryContainer : null,
+            foregroundColor: selected
+                ? context.colors.primaryStrong
+                : context.colors.textSecondary,
             padding: EdgeInsets.symmetric(
               horizontal: wide ? 10 : 0,
               vertical: 10,

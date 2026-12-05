@@ -3,13 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'warehouse.dart';
-import 'warehouse_theme.dart';
+import 'ui_kit/warehouse_theme.dart';
 
-const _floor = Color(0xff141517);
-const _zoneSurface = Color(0xff202225);
-const _rackSurface = Color(0xff2b2e32);
-const _occupied = Color(0xff45494f);
-const _free = Color(0xffe47d4f);
 const _cellGap = 6.0;
 const _minCellWidth = 58.0;
 
@@ -44,26 +39,34 @@ class WarehouseMap extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Wrap(
+        Wrap(
           spacing: 18,
           runSpacing: 8,
           children: [
-            _Legend('Свободна', _free, _free),
-            _Legend('Занята', _occupied, _occupied),
-            _Legend('Найден товар', _floor, teal),
+            _Legend(
+              'Свободна',
+              context.colors.surfaceAlt,
+              context.colors.surfaceAlt,
+            ),
+            _Legend(
+              'Занята',
+              context.colors.primaryContainer,
+              context.colors.primaryContainer,
+            ),
+            _Legend('Найден товар', context.colors.bg, context.colors.success),
           ],
         ),
         const SizedBox(height: 14),
         DecoratedBox(
           decoration: BoxDecoration(
-            color: _floor,
+            color: context.colors.bg,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: panelBorder),
+            border: Border.all(color: context.colors.border),
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(14),
             child: CustomPaint(
-              painter: const _FloorGrid(),
+              painter: _FloorGrid(context.colors.border),
               child: Padding(
                 padding: const EdgeInsets.all(18),
                 child: LayoutBuilder(
@@ -124,7 +127,10 @@ class _Legend extends StatelessWidget {
         ),
       ),
       const SizedBox(width: 6),
-      Text(label, style: const TextStyle(color: secondaryText, fontSize: 12)),
+      Text(
+        label,
+        style: TextStyle(color: context.colors.textSecondary, fontSize: 12),
+      ),
     ],
   );
 }
@@ -155,9 +161,9 @@ class _Zone extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: _zoneSurface,
+        color: context.colors.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: panelBorder),
+        border: Border.all(color: context.colors.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -177,7 +183,10 @@ class _Zone extends StatelessWidget {
               ),
               Text(
                 '${(fraction * 100).round()}% · $occupied из ${cells.length} занято',
-                style: const TextStyle(color: secondaryText, fontSize: 12),
+                style: TextStyle(
+                  color: context.colors.textSecondary,
+                  fontSize: 12,
+                ),
               ),
             ],
           ),
@@ -185,8 +194,8 @@ class _Zone extends StatelessWidget {
           LinearProgressIndicator(
             value: fraction,
             minHeight: 4,
-            color: secondaryText,
-            backgroundColor: _rackSurface,
+            color: context.colors.textSecondary,
+            backgroundColor: context.colors.surfaceAlt,
             borderRadius: BorderRadius.circular(3),
             semanticsLabel: 'Заполненность зоны $zone',
           ),
@@ -211,6 +220,7 @@ class _Zone extends StatelessWidget {
                       start += columnsPerRack
                     )
                       _rack(
+                        context,
                         row,
                         columns.skip(start).take(columnsPerRack).toList(),
                         locations,
@@ -226,6 +236,7 @@ class _Zone extends StatelessWidget {
   }
 
   Widget _rack(
+    BuildContext context,
     int row,
     List<int> columns,
     Map<(int, int), WarehouseCell> locations, {
@@ -235,7 +246,7 @@ class _Zone extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
-        color: _rackSurface,
+        color: context.colors.surfaceAlt,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
@@ -261,7 +272,10 @@ class _Zone extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 1),
               child: Text(
                 'Ряд $row · Полки ${columns.first}–${columns.last}',
-                style: const TextStyle(color: secondaryText, fontSize: 10),
+                style: TextStyle(
+                  color: context.colors.textSecondary,
+                  fontSize: 10,
+                ),
               ),
             ),
         ],
@@ -295,15 +309,17 @@ class _CellTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fill = cell.occupied ? _occupied : _free;
-    final foreground = cell.occupied ? primaryText : onAccent;
+    final fill = cell.occupied
+        ? context.colors.primaryContainer
+        : context.colors.surfaceAlt;
+    final foreground = context.colors.text;
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(7),
       side: BorderSide(
         color: quantity != null
-            ? teal
+            ? context.colors.success
             : selected
-            ? primaryText
+            ? context.colors.text
             : fill,
         width: quantity != null || selected ? 2 : 1,
       ),
@@ -339,7 +355,9 @@ class _CellTile extends StatelessWidget {
                         Text(
                           '$count шт.',
                           style: TextStyle(
-                            color: cell.occupied ? teal : onAccent,
+                            color: cell.occupied
+                                ? context.colors.success
+                                : context.colors.textSecondary,
                             fontSize: 10,
                           ),
                         ),
@@ -359,34 +377,39 @@ class _RackEnd extends StatelessWidget {
   const _RackEnd();
 
   @override
-  Widget build(BuildContext context) => const Padding(
-    padding: EdgeInsets.symmetric(horizontal: 2),
-    child: CustomPaint(size: Size(8, 34), painter: _RackHatch()),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 2),
+    child: CustomPaint(
+      size: const Size(8, 34),
+      painter: _RackHatch(context.colors.borderStrong),
+    ),
   );
 }
 
 class _RackHatch extends CustomPainter {
-  const _RackHatch();
+  const _RackHatch(this.color);
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.clipRect(Offset.zero & size);
-    final line = Paint()..color = const Color(0xff50545a);
+    final line = Paint()..color = color;
     for (var y = 0.0; y < size.height + size.width; y += 4) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y - size.width), line);
     }
   }
 
   @override
-  bool shouldRepaint(_RackHatch oldDelegate) => false;
+  bool shouldRepaint(_RackHatch oldDelegate) => color != oldDelegate.color;
 }
 
 class _FloorGrid extends CustomPainter {
-  const _FloorGrid();
+  const _FloorGrid(this.color);
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final dot = Paint()..color = const Color(0xff2b2e32);
+    final dot = Paint()..color = color;
     for (var x = 9.0; x < size.width; x += 16) {
       for (var y = 9.0; y < size.height; y += 16) {
         canvas.drawCircle(Offset(x, y), 0.8, dot);
@@ -395,5 +418,5 @@ class _FloorGrid extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_FloorGrid oldDelegate) => false;
+  bool shouldRepaint(_FloorGrid oldDelegate) => color != oldDelegate.color;
 }
