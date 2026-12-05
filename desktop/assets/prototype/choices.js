@@ -174,7 +174,9 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
   trigger.addEventListener('keydown', event => {
     if (event.isComposing) return;
     const {key} = event;
-    if (key === 'Escape' && shown()) {
+    if (key === 'Tab' && shown()) {
+      close();
+    } else if (key === 'Escape' && shown()) {
       event.preventDefault();
       event.stopPropagation();
       close();
@@ -192,7 +194,14 @@ function mountChoice(select, {searchable = false, placeholder, normalize = norma
       else if (active >= 0 || (filtering && matches.length === 1)) commit(Math.max(0, active));
     }
   });
-  trigger.addEventListener('blur', close);
+  // The Windows WebView can briefly lose window focus before delivering a mouse click.
+  // A blur without a focus destination must leave the popup available for that click.
+  trigger.addEventListener('blur', event => {
+    if (event.relatedTarget && !wrapper.contains(event.relatedTarget)) close();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (shown() && !wrapper.contains(event.target)) close();
+  }, true);
   list.addEventListener('pointerdown', event => event.preventDefault());
   list.addEventListener('click', event => {
     const row = event.target.closest('[data-index]');

@@ -12,6 +12,7 @@ const manual = process.argv.includes('--manual');
 const products = [
   {id: 'box', name: 'Коробка упаковочная'},
   {id: 'tape', name: 'Лента упаковочная'},
+  ...Array.from({length:98}, (_, i) => ({id:'extra-' + i, name:'Тестовый товар ' + (i + 1)})),
 ];
 const [box, tape] = products;
 const addresses = ['A', 'B'].flatMap(zone =>
@@ -204,6 +205,8 @@ try {
       if (name === 'Enter') await cdp.call('Input.dispatchKeyEvent', {...params, type: 'char', text: '\r'});
       await cdp.call('Input.dispatchKeyEvent', {...params, type: 'keyUp'});
     };
+    const windowBlur = selector => inspect(q(selector) +
+      '.dispatchEvent(new FocusEvent("blur", {relatedTarget:null}))');
     const stockAt = address => '[data-act=stock-cell][data-address="' + address + '"]';
     const tileAt = address => '[data-act=live-cell][data-address="' + address + '"]';
     const refreshMap = () => click(action(7, 'refresh-live'));
@@ -241,7 +244,12 @@ try {
     await waitText('#dashboard-stats', '40');
     await pointerClick('#dashboard-period-choice');
     await waitText(optionAt('dashboard-period', 1), 'За 7 дней');
+    await windowBlur('#dashboard-period-choice');
     await pointerClick(optionAt('dashboard-period', 1));
+    await waitText('#dashboard-period-choice', 'За 7 дней');
+    await pointerClick('#dashboard-period-choice');
+    await pointerClick('#frame3 h2');
+    assert.equal(await inspect(q('#dashboard-period-choice') + '.getAttribute("aria-expanded")'), 'false');
     await waitText('#dashboard-period-choice', 'За 7 дней');
     await click('#frame3 [data-nav="10"]');
     await waitFrame(10);
@@ -282,7 +290,14 @@ try {
     assert.equal(await inspect(q('#live-product-choice') + '.getAttribute("aria-expanded")'), 'false');
     failStock = true;
     stockDelay = 900;
-    await chooseBox();
+    await focus('#live-product-choice');
+    await pointerClick('#live-product-choice');
+    await waitText(optionAt('live-product', 0), box.name);
+    await until('Product list must contain a scrollable catalog', () =>
+      inspect(q('#live-product-options') + '.children.length === ' + products.length));
+    await windowBlur('#live-product-choice');
+    await pointerClick(optionAt('live-product', 0));
+    assert.equal(await inspect(q('#live-product-choice') + '.value'), box.name);
     await waitText('#stock-status', 'Загружаем остатки');
     await waitText('#stock-status', 'Количество неизвестно');
     assert.match(await read(stockAt('A-1-1')), /Неизвестно/);
@@ -327,7 +342,7 @@ try {
     quantities.clear();
 
     await search('упаковочная');
-    await until('Two products in search', () => inspect(q('#live-product') + '.options.length === 3'));
+    await until('Catalog is still loaded', () => inspect(q('#live-product') + '.options.length === ' + (products.length + 1)));
     await waitText(optionAt('live-product', 1), tape.name);
     const beforeStockRace = stockReads;
     stockDelay = 1200;
@@ -355,7 +370,7 @@ try {
     const openForm = async () => {
       await click(action(5, 'ord-add'));
       await waitFrame(8);
-      await until('Form products not loaded', () => inspect(q('#live-order-product') + '.options.length === 3'));
+      await until('Form products not loaded', () => inspect(q('#live-order-product') + '.options.length === ' + (products.length + 1)));
     };
     const submit = async count => {
       await click(action(8, 'order-create'));
@@ -370,7 +385,7 @@ try {
     };
     await click(action(7, 'live-cell-order'));
     await waitFrame(8);
-    await until('Form products not loaded', () => inspect(q('#live-order-product') + '.options.length === 3'));
+    await until('Form products not loaded', () => inspect(q('#live-order-product') + '.options.length === ' + (products.length + 1)));
     await draftFromVoice('Разместить десять коробок упаковочных в А один один');
     assert.equal(await value('#live-order-product'), box.id);
     assert.equal(await value('#live-qty'), '10');
@@ -439,7 +454,7 @@ try {
 
     await click(action(3, 'ord-add'));
     await waitFrame(8);
-    await until('Form products not loaded', () => inspect(q('#live-order-product') + '.options.length === 3'));
+    await until('Form products not loaded', () => inspect(q('#live-order-product') + '.options.length === ' + (products.length + 1)));
     await draftFromVoice('Отобрать одну коробку упаковочную из А один два');
     losePost = true;
     await submit(4);
