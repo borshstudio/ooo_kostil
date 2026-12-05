@@ -5,6 +5,7 @@ import base64
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from threading import Barrier
 from urllib.error import HTTPError
@@ -187,6 +188,7 @@ def warehouse_checks(api, fixture):
     placement = task(api, "PUTAWAY", product, 10, target=first)
     check(placement["status"] == "OPEN" and placement["actualQty"] is None, "При создании задания должен сохраняться только план")
     check(employee(placement) == (None, None, None), "У нового задания появился исполнитель")
+    check(placement["startedAt"] is None, "У нового задания появилось время начала")
     check(any(row["id"] == placement["id"] for row in api.call("WORKER", "/tasks?status=OPEN")), "Открытое задание отсутствует в списке")
     placement_path = f"/tasks/{placement['id']}/confirm"
     payload = {"actualQty": 10, "from": None, "to": first}
@@ -203,6 +205,7 @@ def warehouse_checks(api, fixture):
     retry = api.call("WORKER", placement_path, body={"to": first, "from": None, "actualQty": 10}, key=key)
     check(retry == done and done["status"] == "DONE", "Повтор после потери ответа вернул другой результат")
     check(done["employeeId"], "Подтверждение свободного задания не сохранило исполнителя")
+    check(done["startedAt"] is None, "Прямое подтверждение записало время начала")
     confirm(api, placement, 9, key=key, status=409, error="KEY_REUSED")
     confirm(api, placement, 10, status=409, error="TASK_ALREADY_COMPLETED")
     check(snapshot(api, first, second, product) == (10, 0, 1), "Неверный результат размещения")
@@ -215,10 +218,16 @@ def warehouse_checks(api, fixture):
         move_key = str(uuid4())
         moved = confirm(api, movement, 4, role=owner, key=move_key)
         check(employee(moved) == employee(started), "При проведении изменился исполнитель")
+        check(moved["startedAt"] == started["startedAt"], "При проведении изменилось время начала")
         check(confirm(api, movement, 4, role=owner, key=move_key) == moved, "Повтор владельца изменил ответ")
         confirm(api, movement, 4, role=other, key=move_key, status=404, error="TASK_NOT_FOUND")
     else:
-        confirm(api, movement, 4)
+        start_path = f"/tasks/{movement['id']}/start"
+        started = api.call("WORKER", start_path, body={})
+        check(api.call("WORKER", start_path, body={}) == started, "Повторный старт изменил задание")
+        moved = confirm(api, movement, 4)
+        check(moved["startedAt"] == started["startedAt"], "При проведении изменилось время начала")
+    check(started["startedAt"] and started["startedAt"].endswith("Z"), "Время начала должно быть записано в UTC")
     check(snapshot(api, first, second, product) == (6, 4, 2), "Перемещение должно обновить обе ячейки")
     check_barcode_repair(api, control_sku, product, item["name"], category, old_code, code, wrong_code)
     check(snapshot(api, first, second, product) == (6, 4, 2), "Обновление штрихкода изменило остатки или журнал")
@@ -233,6 +242,14 @@ def warehouse_checks(api, fixture):
     picked_task = next(row for row in api.call(second_worker, "/tasks?mine=true&status=OPEN") if row["id"] == picking["id"])
     picked = confirm(api, picking, 3, role=second_worker, code=code)
     check(employee(picked) == employee(picked_task), "Сканирование и подтверждение указали разных исполнителей")
+    check(picked["startedAt"] and picked["startedAt"] == picked_task["startedAt"],
+          "Сканирование не сохранило время начала отбора")
+    completed = {row["id"]: row for row in api.call("OPERATOR", "/tasks?status=DONE")}
+    check(completed[picked["id"]]["startedAt"] == picked["startedAt"],
+          "В списке выполненных заданий потерялось время начала")
+    operation = next(row for row in api.call("OPERATOR", "/operations") if row["taskId"] == picked["id"])
+    check(datetime.fromisoformat(operation["completedAt"]) >= datetime.fromisoformat(picked["startedAt"]),
+          "Время завершения раньше времени начала")
     shortfall = task(api, "PICK", product, 2, source=second)
     error = confirm(api, shortfall, 2, code=code, status=409, error="INSUFFICIENT_STOCK")
     check(error["requestedQuantity"] == 2 and error["availableQuantity"] == 1, "Неверные данные о нехватке товара")

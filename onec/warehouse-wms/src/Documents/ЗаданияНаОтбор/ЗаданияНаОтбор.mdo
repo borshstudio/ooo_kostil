@@ -183,6 +183,22 @@
     <fullTextSearch>Use</fullTextSearch>
     <dataHistory>Use</dataHistory>
   </attributes>
+  <attributes uuid="fbb60f1e-1509-4b21-82d4-451f9c4908c6">
+    <name>НачатоUTC</name>
+    <synonym>
+      <key>ru</key>
+      <value>Начато (UTC)</value>
+    </synonym>
+    <type>
+      <types>Date</types>
+      <dateQualifiers/>
+    </type>
+    <minValue xsi:type="core:UndefinedValue"/>
+    <maxValue xsi:type="core:UndefinedValue"/>
+    <fillValue xsi:type="core:UndefinedValue"/>
+    <fullTextSearch>Use</fullTextSearch>
+    <dataHistory>Use</dataHistory>
+  </attributes>
   <tabularSections uuid="1e49750e-0f55-4a27-acc2-f6d11dc5d7d3">
     <producedTypes>
       <objectType typeId="d795cec9-05b7-4719-b082-2de386d5b023" valueTypeId="99ffceaf-95d0-4123-ba5a-cd18490eee61"/>
