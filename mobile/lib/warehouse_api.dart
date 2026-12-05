@@ -49,22 +49,25 @@ class WarehouseApi implements Warehouse {
   final String _authorization;
 
   @override
-  Future<List<WarehouseTask>> openTasks() => _tasks(openOnly: true);
+  Future<List<WarehouseTask>> openTasks() => _tasks(done: false);
+
+  @override
+  Future<List<WarehouseTask>> completedTasks() => _tasks(done: true);
 
   @override
   Future<WarehouseTask?> task(String id) async =>
       (await _tasks()).where((task) => task.id == id).firstOrNull;
 
-  Future<List<WarehouseTask>> _tasks({bool openOnly = false}) async {
+  Future<List<WarehouseTask>> _tasks({bool? done}) async {
     final response = await _request([
       'tasks',
-    ], query: openOnly ? {'status': 'OPEN'} : null);
+    ], query: done == null ? null : {'status': done ? 'DONE' : 'OPEN'});
     try {
       final tasks = (response as List)
           .cast<Map<String, dynamic>>()
           .map(WarehouseTask.fromJson)
           .toList();
-      if (openOnly && tasks.any((task) => task.done)) {
+      if (done != null && tasks.any((task) => task.done != done)) {
         throw const FormatException();
       }
       return tasks;

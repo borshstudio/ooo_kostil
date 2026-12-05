@@ -8,8 +8,96 @@ import 'package:http/testing.dart';
 import 'package:sklad_mobile/main.dart';
 import 'package:sklad_mobile/picking_route.dart';
 import 'package:sklad_mobile/warehouse_api.dart';
+import 'package:sklad_mobile/warehouse_map_3d.dart';
+import 'package:sklad_mobile/warehouse_scene.dart';
 
 void main() {
+  testWidgets(
+    '3D views and focus keep the same route and follow the next pick',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      WarehouseScenePainter scene() => tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((widget) => widget.painter)
+          .whereType<WarehouseScenePainter>()
+          .single;
+
+      await tester.pumpWidget(const WarehouseApp());
+      await tap(find.text('Демо маршрута'));
+      expect(find.text('1 из 3'), findsOneWidget);
+      expect(find.text('B-3-4'), findsOneWidget);
+      final planView = tester.widget<InteractiveViewer>(
+        find.byType(InteractiveViewer),
+      );
+      final planTransform = planView.transformationController!;
+      await tap(find.text('Показать ячейку'));
+      expect(planTransform.value.getMaxScaleOnAxis(), greaterThan(1));
+      await tap(find.byTooltip('Сбросить вид'));
+      expect(planTransform.value.isIdentity(), isTrue);
+      await tap(find.text('3D'));
+      expect(scene().nextAddress, 'A-3-3');
+      final route = scene().route;
+      expect(route.path.first, scene().layout.restArea);
+      expect(scene().layout.tiles['A-3-3']!.cell.occupied, isTrue);
+      expect(scene().layout.tiles['A-3-2']!.cell.occupied, isFalse);
+
+      for (final (angle, label) in [
+        'Слева',
+        'Сзади',
+        'Справа',
+        'Спереди',
+      ].indexed) {
+        await tap(find.byTooltip('Повернуть влево'));
+        expect(find.text(label), findsOneWidget);
+        expect(scene().quarterTurns, (angle + 1) % 4);
+        expect(scene().route.path, route.path);
+      }
+      await tap(find.byTooltip('Повернуть вправо'));
+      await tap(find.text('Показать ячейку'));
+      expect(scene().focused, isTrue);
+      expect(scene().quarterTurns, 0);
+      await tap(find.byTooltip('Приблизить'));
+      expect(scene().zoom, greaterThan(1));
+      await tap(find.byTooltip('Сбросить вид'));
+      expect(scene().zoom, 1);
+      expect(scene().focused, isFalse);
+      await tap(find.text('Показать ячейку'));
+      expect(scene().focused, isTrue);
+
+      await tap(find.text('Перейти к отбору'));
+      await tap(find.text('Тестовые коды'));
+      await tap(find.text('Верный'));
+      await tap(find.text('Адрес сверен'));
+      await tap(find.text('Подтвердить операцию'));
+      await tap(find.text('Продолжить маршрут'));
+      expect(scene().nextAddress, 'B-2-1');
+      expect(scene().completedStops, 1);
+      expect(find.text('2 из 3'), findsOneWidget);
+      expect(scene().focused, isTrue);
+      expect(scene().route.path.first, scene().layout.access('A-3-3'));
+      expect(scene().layout.tiles['A-3-3']!.cell.occupied, isFalse);
+
+      await tap(find.text('2D'));
+      expect(find.byType(WarehouseMap3d), findsNothing);
+      expect(find.text('Ремень A-42 · 2 шт.'), findsOneWidget);
+      expect(find.text('2 из 3'), findsOneWidget);
+      await tap(find.text('3D'));
+      expect(scene().nextAddress, 'B-2-1');
+      expect(scene().route.path.first, scene().layout.access('A-3-3'));
+    },
+  );
+
   testWidgets('the live map includes only tasks the picker selected', (
     tester,
   ) async {
@@ -153,7 +241,7 @@ void main() {
       ]) {
         expect(find.text('$product · $quantity шт.'), findsOneWidget);
         await tap('Перейти к отбору');
-        expect(find.text('Откуда · $address'), findsOneWidget);
+        expect(find.text(address), findsOneWidget);
         await tap('Тестовые коды');
         await tap('Верный');
         await tap('Адрес сверен');

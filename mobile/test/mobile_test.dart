@@ -10,8 +10,48 @@ import 'package:sklad_mobile/demo_warehouse.dart';
 import 'package:sklad_mobile/main.dart';
 import 'package:sklad_mobile/voice_panel.dart';
 import 'package:sklad_mobile/warehouse_api.dart';
+import 'package:sklad_mobile/warehouse_scene.dart';
+
+import 'cell_scan_test_helper.dart';
 
 void main() {
+  testWidgets('map and voice return to the selected order list', (
+    tester,
+  ) async {
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(const WarehouseApp());
+    await tap(find.text('Открыть деморежим'));
+    final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(
+      bar.destinations.cast<NavigationDestination>().map((item) => item.label),
+      ['Активные', 'Новые', 'Карта'],
+    );
+    expect(find.byTooltip('Выполненные'), findsOneWidget);
+    await tap(find.text('Активные'));
+
+    Future<void> checkScreen(Finder entry, String title) async {
+      await tap(entry);
+      expect(find.text(title), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      await tap(find.byType(BackButton));
+      expect(find.text('Активные заказы'), findsOneWidget);
+      expect(find.text('Открыть деморежим'), findsNothing);
+    }
+
+    await checkScreen(find.text('Карта'), 'Карта склада');
+    await checkScreen(find.byTooltip('Голос'), 'Голосовой запрос');
+    await checkScreen(find.byTooltip('Выполненные'), 'Выполненные');
+
+    await tap(find.text('Карта'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Активные заказы'), findsOneWidget);
+  });
+
   testWidgets(
     'a recognized command looks up the cell and requests Russian speech',
     (tester) async {
@@ -153,20 +193,105 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      WarehouseScenePainter scene() => tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((paint) => paint.painter)
+          .whereType<WarehouseScenePainter>()
+          .single;
+      bool canConfirm() =>
+          tester
+              .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'Подтвердить операцию'),
+              )
+              .onPressed !=
+          null;
+
       await tester.pumpWidget(const WarehouseApp());
       await tap('Открыть деморежим');
       await tap('Размещение · №1');
-      await tap('Адрес сверен');
+      expect(find.text('Новый'), findsOneWidget);
+      await tap('Принять заказ');
+      expect(find.text('В работе'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tap('Активные');
+      await tap('Размещение · №1');
+      expect(find.byType(CheckboxListTile), findsNothing);
+      expect(canConfirm(), isFalse);
+      await tap('Открыть карту');
+      expect(find.text('Выбрать задания'), findsNothing);
+      await tap('3D');
+      expect(scene().nextAddress, 'A-1-1');
+      expect(scene().route.path.first, scene().layout.restArea);
+      expect(find.text('По данным 1С ячейка пуста.'), findsNothing);
+      await tap('Перейти к размещению');
+      await scanCellQr(
+        tester,
+        scanDestinationLabel,
+        'A-1-2',
+        checkBarcodeFormat: true,
+      );
+      expect(find.textContaining('Нужна ячейка A-1-1'), findsOneWidget);
+      expect(canConfirm(), isFalse);
+      await scanCellQr(tester, scanDestinationLabel, 'A-1-1');
       await tap('Подтвердить операцию');
       expect(find.text('Выполнено · 10 шт.'), findsOneWidget);
       await tap('К заданиям');
 
+      await tester.tap(find.byTooltip('Выполненные'));
+      await tester.pumpAndSettle();
+      await tap('Размещение · №1');
+      expect(find.text('Заказ доступен только для просмотра'), findsOneWidget);
+      expect(find.text('Подтвердить операцию'), findsNothing);
+      await tap('Закрыть');
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tap('Новые');
       await tap('Перемещение · №2');
-      await tap('Адреса сверены');
+      await tap('Принять заказ');
+      expect(find.byType(CheckboxListTile), findsNothing);
+      expect(
+        tester
+            .widget<OutlinedButton>(
+              find.ancestor(
+                of: find.text(scanDestinationLabel),
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is OutlinedButton,
+                ),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+      await scanCellQr(tester, scanSourceLabel, 'A-1-2');
+      expect(find.textContaining('Нужна ячейка A-1-1'), findsOneWidget);
+      expect(canConfirm(), isFalse);
+      await scanCellQr(tester, scanSourceLabel, 'A-1-1');
+      expect(canConfirm(), isFalse);
+      await tap('Открыть карту');
+      expect(find.text('Выбрать задания'), findsNothing);
+      await tap('3D');
+      expect(scene().route.startAddress, 'A-1-1');
+      expect(scene().route.path.first, scene().layout.access('A-1-1'));
+      expect(scene().route.path.last, scene().layout.access('A-1-2'));
+      expect(scene().nextAddress, 'A-1-2');
+      await tap('Перейти к перемещению');
+      expect(find.text('Сверено · A-1-1'), findsOneWidget);
+      await scanCellQr(tester, scanDestinationLabel, 'A-1-1');
+      expect(find.textContaining('Нужна ячейка A-1-2'), findsOneWidget);
+      expect(canConfirm(), isFalse);
+      await scanCellQr(tester, scanDestinationLabel, 'A-1-2');
       await tap('Подтвердить операцию');
       await tap('К заданиям');
 
       await tap('Отбор · №3');
+      await tap('Принять заказ');
+      await tap('Открыть карту');
+      expect(find.text('Выбрать задания'), findsNothing);
+      await tap('3D');
+      expect(scene().nextAddress, 'A-1-2');
+      expect(scene().route.path.first, scene().layout.restArea);
+      await tap('Перейти к отбору');
       await tap('Тестовые коды');
       await tap('Неизвестный');
       expect(find.textContaining('не найдена'), findsOneWidget);
@@ -197,6 +322,7 @@ void main() {
       await tap('К заданиям');
 
       await tap('Отбор · №4');
+      await tap('Принять заказ');
       await tap('Тестовые коды');
       await tap('Верный');
       await tap('Адрес сверен');
@@ -206,7 +332,8 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
 
-      await tap('Голос');
+      await tester.tap(find.byTooltip('Голос'));
+      await tester.pumpAndSettle();
       final address = find.byType(TextField);
       await tester.enterText(address, 'А-1-1');
       await tester.tap(find.byTooltip('Найти ячейку'));
@@ -224,6 +351,11 @@ void main() {
   testWidgets('after a lost confirmation response, retry keeps key and body', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     final requests = <http.Request>[];
     var completed = false;
     const task = {
@@ -263,6 +395,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Отбор · №t1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Принять заказ'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Тестовые коды'));
     await tester.pumpAndSettle();

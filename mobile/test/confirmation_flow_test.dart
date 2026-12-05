@@ -7,6 +7,8 @@ import 'package:http/testing.dart';
 import 'package:sklad_mobile/main.dart';
 import 'package:sklad_mobile/warehouse_api.dart';
 
+import 'cell_scan_test_helper.dart';
+
 const openTask = {
   'id': 't1',
   'type': 'PUTAWAY',
@@ -43,6 +45,11 @@ Future<void> tap(WidgetTester tester, String label) async {
   await tester.ensureVisible(target);
   await tester.tap(target);
   await tester.pumpAndSettle();
+  final accept = find.text('Принять заказ');
+  if (label == 'Размещение · №t1' && accept.evaluate().isNotEmpty) {
+    await tester.tap(accept);
+    await tester.pumpAndSettle();
+  }
 }
 
 void main() {
@@ -68,7 +75,7 @@ void main() {
       });
 
       await tap(tester, 'Размещение · №t1');
-      await tap(tester, 'Адрес сверен');
+      await scanCellQr(tester, scanDestinationLabel, 'A-1-2');
       await tap(tester, 'Подтвердить операцию');
       expect(find.text('Задание уже выполнено.'), findsOneWidget);
       expect(find.text('Выполнено · 2 шт.'), findsOneWidget);
@@ -106,7 +113,7 @@ void main() {
       });
 
       await tap(tester, 'Размещение · №t1');
-      await tap(tester, 'Адрес сверен');
+      await scanCellQr(tester, scanDestinationLabel, 'A-1-2');
       await tap(tester, 'Подтвердить операцию');
       expect(find.textContaining('Сервер обнаружил конфликт'), findsOneWidget);
       expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
@@ -117,8 +124,8 @@ void main() {
 
       expect(requests, hasLength(1));
       expect(statusReads, 2);
-      expect(find.text('Куда · A-1-3'), findsOneWidget);
-      expect(find.text('План · 4 шт.'), findsOneWidget);
+      expect(find.text('A-1-3'), findsOneWidget);
+      expect(find.text('4 шт.'), findsOneWidget);
       expect(
         tester
             .widget<FilledButton>(
@@ -127,7 +134,9 @@ void main() {
             .onPressed,
         isNull,
       );
-      await tap(tester, 'Адрес сверен');
+      await scanCellQr(tester, scanDestinationLabel, 'A-1-2');
+      expect(find.textContaining('Нужна ячейка A-1-3'), findsOneWidget);
+      await scanCellQr(tester, scanDestinationLabel, 'A-1-3');
       await tap(tester, 'Подтвердить операцию');
       expect(find.text('Выполнено · 4 шт.'), findsOneWidget);
       expect(requests, hasLength(2));
@@ -155,7 +164,7 @@ void main() {
         return jsonResponse(confirmations == 0 ? [openTask] : []);
       });
       await tap(tester, 'Размещение · №t1');
-      await tap(tester, 'Адрес сверен');
+      await scanCellQr(tester, scanDestinationLabel, 'A-1-2');
       final field = find.byType(TextField);
       await tester.enterText(field, '1.5');
       await tap(tester, 'Подтвердить операцию');
