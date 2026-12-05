@@ -11,7 +11,7 @@ abstract interface class WarehouseApi {
   Future<List<WarehouseCell>> cells();
   Future<List<CellItem>> cellItems(String address);
   Future<List<StockPosition>> stock(String productId);
-  Future<List<WarehouseTask>> tasks();
+  Future<List<WarehouseTask>> tasks({bool openOnly = false});
   Future<WarehouseTask> createTask(TaskDraft draft);
   Future<List<WarehouseOperation>> operations();
   void close();
@@ -282,7 +282,11 @@ class HttpWarehouseApi implements WarehouseApi {
       _list('stock', StockPosition.fromJson, query: {'productId': productId});
 
   @override
-  Future<List<WarehouseTask>> tasks() => _list('tasks', WarehouseTask.fromJson);
+  Future<List<WarehouseTask>> tasks({bool openOnly = false}) => _list(
+    'tasks',
+    WarehouseTask.fromJson,
+    query: openOnly ? const {'status': 'OPEN'} : null,
+  );
 
   @override
   Future<WarehouseTask> createTask(TaskDraft draft) async {
@@ -390,8 +394,12 @@ class DemoWarehouseApi implements WarehouseApi {
   ];
 
   @override
-  Future<List<WarehouseTask>> tasks() async =>
-      _tasks.values.toList().reversed.toList();
+  Future<List<WarehouseTask>> tasks({bool openOnly = false}) async => _tasks
+      .values
+      .toList()
+      .reversed
+      .where((t) => !openOnly || t.isOpen)
+      .toList();
 
   @override
   Future<WarehouseTask> createTask(TaskDraft draft) async {

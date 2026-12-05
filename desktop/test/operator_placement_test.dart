@@ -12,19 +12,34 @@ class _OrganizerApi extends DemoWarehouseApi {
         WarehouseCell('$zone-1-$i', zone, 1, i, i == 2),
   ];
   final open = <WarehouseTask>[];
+  final cellReads = <String>[];
+  bool failJournal = false;
   TaskDraft? submitted;
   @override
   Future<List<WarehouseCell>> cells() async => layout;
   @override
-  Future<List<CellItem>> cellItems(String address) async =>
-      address.endsWith('-2')
-      ? [
-          const CellItem('p1', 'Клавиатуры', 3),
-          const CellItem('p2', 'Мыши', 90),
-        ]
-      : [];
+  Future<List<CellItem>> cellItems(String address) async {
+    cellReads.add(address);
+    return const [CellItem('p1', 'Клавиатуры', 3), CellItem('p2', 'Мыши', 90)];
+  }
+
   @override
-  Future<List<WarehouseTask>> tasks() async => open;
+  Future<List<WarehouseTask>> tasks({bool openOnly = false}) async {
+    expect(openOnly, isTrue);
+    return open;
+  }
+
+  @override
+  Future<List<WarehouseOperation>> operations() async {
+    if (failJournal) {
+      throw const WarehouseApiException(
+        'Сервер не ответил вовремя.',
+        code: 'TIMEOUT',
+      );
+    }
+    return [];
+  }
+
   @override
   Future<List<Product>> products(String query) async => [
     const Product('p1', 'Клавиатуры'),
@@ -67,6 +82,7 @@ void main() {
         uniqueName: true,
       ))!.plan.moves.single.address;
       expect(await recommend(), 'B-1-2');
+      expect(api.cellReads, ['A-1-2', 'B-1-2']);
       api.open.add(
         const WarehouseTask(
           id: '2',
@@ -93,7 +109,7 @@ void main() {
   testWidgets('Operator applies the suggestion before submitting the task', (
     tester,
   ) async {
-    final api = _OrganizerApi();
+    final api = _OrganizerApi()..failJournal = true;
     await tester.pumpWidget(
       MaterialApp(
         home: Builder(
@@ -117,6 +133,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Подобрать по схеме организаторов'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('Журнал недоступен'), findsOneWidget);
     final apply = find.widgetWithText(OutlinedButton, 'Выбрать A-1-2');
     await tester.ensureVisible(apply);
     await tester.tap(apply);

@@ -28,6 +28,9 @@ let cellDelay = 0;
 let stockReads = 0;
 let cellReads = 0;
 let postCount = 0;
+let journalGate;
+let journalReads = 0;
+let failJournal = false;
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
@@ -76,8 +79,15 @@ const server = createServer(async (req, res) => {
     if (losePost) return req.socket.destroy();
     return send(201, task);
   }
-  if (route === '/tasks') return send(200, tasks);
-  if (route === '/operations') return send(200, operations);
+  if (route === '/tasks') {
+    const status = url.searchParams.get('status');
+    return send(200, status ? tasks.filter(task => task.status === status) : tasks);
+  }
+  if (route === '/operations') {
+    journalReads++;
+    await journalGate;
+    return failJournal ? send(503, {code: 'UNAVAILABLE'}) : send(200, operations);
+  }
   send(404, {code: 'NOT_FOUND'});
 });
 
@@ -228,8 +238,15 @@ try {
     const search = text => typeChoice('live-product', text);
     const chooseBox = () => choose('live-product', 'упак кор', box.name, true);
     const pair = async (first, second) => {
-      await waitText(stockAt('A-1-1'), first + ' шт.');
-      await waitText(stockAt('A-1-2'), second + ' шт.');
+      await until(`Stock must show ${first}/${second}`, async () => {
+        const status = await read('#stock-status');
+        const a = await read(stockAt('A-1-1'));
+        const b = await read(stockAt('A-1-2'));
+        return status.includes('обновлено') || status.includes('Обновлено')
+          ? (first ? a?.includes(first + ' шт.') : a === undefined) &&
+            (second ? b?.includes(second + ' шт.') : b === undefined)
+          : false;
+      });
     };
 
     await until('Login bridge is not ready', () => inspect('typeof selectCell === "function"'));
@@ -251,12 +268,25 @@ try {
     await pointerClick('#frame3 h2');
     assert.equal(await inspect(q('#dashboard-period-choice') + '.getAttribute("aria-expanded")'), 'false');
     await waitText('#dashboard-period-choice', 'За 7 дней');
+    const beforeJournal = journalReads;
+    const slowJournal = Promise.withResolvers();
+    journalGate = slowJournal.promise;
+    await click(action(3, 'refresh-live'));
+    await until('Dashboard must request the journal', () => journalReads > beforeJournal);
     await click('#frame3 [data-nav="10"]');
     await waitFrame(10);
     await waitText('#tools-empty-count', '40');
     await pointerClick('#tools-empty [data-address="A-1-2"]');
     await waitFrame(7);
     await waitText('#cellInfo', 'A-1-2');
+    await until('Initial map read finished', () => inspect('!pendingRefreshes.has("cells")'));
+    quantities.set('A-1-1', 1);
+    await refreshMap();
+    await until('Map updates while the journal is pending', async () =>
+      (await read('#mapStats')).includes('Занято1'), 3000);
+    slowJournal.resolve();
+    journalGate = undefined;
+    quantities.clear();
     await click('#frame7 [data-nav="10"]');
     await choose('tools-cell', 'а 1 12', 'A-1-12', true);
     await waitFrame(7);
@@ -266,10 +296,8 @@ try {
     await waitFrame(8);
     await waitText('#live-type-choice', 'Размещение');
     await click('#frame8 [data-nav="3"]');
-    await focus('#frame3 [data-nav="4"]');
+    await focus('#frame3 [data-nav="7"]');
     await key('Enter', 13);
-    await waitFrame(4);
-    await click('#frame4 .whcard button');
     await waitFrame(7);
     assert.equal(await inspect('document.querySelectorAll("[data-act=live-cell]").length'), 40);
     const mapTilesFit = () => inspect(`[...document.querySelectorAll('[data-act=live-cell]')].every(tile => {
@@ -316,23 +344,23 @@ try {
     assert.equal(await inspect(q('#live-product-choice') + '.value'), box.name);
     await waitText('#stock-status', 'Загружаем остатки');
     await waitText('#stock-status', 'Количество неизвестно');
-    assert.match(await read(stockAt('A-1-1')), /Неизвестно/);
+    assert.equal(await read(stockAt('A-1-1')), undefined);
     failStock = false;
     await refreshMap();
     await pair(0, 0);
-    await focus(stockAt('A-1-2'));
+    await focus(tileAt('A-1-2'));
     await key('Enter', 13);
     await waitText('#cellInfo', 'A-1-2');
     await waitText('#cellInfo', 'Ячейка свободна');
-    assert.equal(await active('dataset.focusKey'), 'stock:A-1-2');
 
     quantities.set('A-1-1', 7);
     quantities.set('A-1-2', 2);
     await refreshMap();
     await pair(7, 2);
+    await focus(stockAt('A-1-2'));
     assert.equal(await active('dataset.focusKey'), 'stock:A-1-2');
-    assert.match(await inspect(q(tileAt('A-1-1')) + '.style.boxShadow'), /inset/);
-    assert.match(await inspect(q(tileAt('A-1-2')) + '.style.boxShadow'), /inset/);
+    assert.ok(await inspect(q(tileAt('A-1-1')) + '.classList.contains("stock-match")'));
+    assert.ok(await inspect(q(tileAt('A-1-2')) + '.classList.contains("stock-match")'));
     await waitText('#cellInfo', box.name);
     const lastStockTime = (await read('#stock-status')).match(/\d{2}:\d{2}:\d{2}/)[0];
     failStock = failCell = true;
@@ -349,9 +377,9 @@ try {
     const beforeCellRace = cellReads;
     quantities.set('A-1-1', 17);
     cellDelay = 1200;
-    await click(stockAt('A-1-1'));
+    await click(tileAt('A-1-1'));
     await until('Delayed cell request', () => cellReads > beforeCellRace);
-    await click(stockAt('A-1-2'));
+    await click(tileAt('A-1-2'));
     await waitText('#cellInfo', 'A-1-2');
     await delay(1250);
     assert.match(await read('#cellInfo'), /A-1-2.*Ячейка свободна/s);
@@ -395,8 +423,7 @@ try {
       assert.equal(postCount, count);
     };
     const showMap = async () => {
-      await click('.frame.active [data-nav="4"]');
-      await click('#frame4 .whcard button');
+      await click('.frame.active [data-nav="7"]');
       await waitFrame(7);
     };
     await click(action(7, 'live-cell-order'));
@@ -407,14 +434,20 @@ try {
     assert.equal(await value('#live-qty'), '10');
     assert.equal(await value('#live-to'), 'A-1-1');
     assert.equal(postCount, 0);
+    quantities.set('A-1-1', 1);
     const beforeAdvice = cellReads;
+    failJournal = true;
     await click(action(8, 'placement-task'));
     await until('Placement suggestion', () => inspect('Boolean(' + q(action(8, 'apply-placement')) + ')'));
-    assert.ok(cellReads >= beforeAdvice + 40);
+    assert.equal(cellReads - beforeAdvice, 1);
+    await waitText('.placement-advice', 'Журнал недоступен');
+    failJournal = false;
+    quantities.clear();
     assert.equal(await value('#live-to'), 'A-1-1');
     await click(action(8, 'apply-placement'));
     assert.match(await value('#live-to'), /^[AB]-1-\d+$/);
     assert.equal(postCount, 0);
+    quantities.set('A-1-2', 2);
     await click('#live-type-choice');
     await click(optionAt('live-type', 1));
     await waitText('#live-type-choice', 'Перемещение');
@@ -422,6 +455,7 @@ try {
     assert.equal(await value('#live-from'), 'A-1-2');
     await click('#live-type-choice');
     await click(optionAt('live-type', 0));
+    quantities.clear();
     await choose('live-order-product', 'упак кор', box.name);
     await choose('live-to', 'а-1-1', 'A-1-1', true);
     assert.equal(await value('#live-to-choice'), 'A-1-1');
@@ -462,7 +496,7 @@ try {
     await pair(6, 1);
     await click('#frame7 [data-nav="3"]');
     await waitText('#dashboard-operations', 'Перемещение');
-    const records = await inspect('[...document.querySelectorAll(".dashrecord")].map(row => row.textContent.trim())');
+    const records = await inspect('[...document.querySelectorAll(".journal-table tbody tr")].map(row => row.textContent.trim())');
     assert.equal(records.length, 3);
     assert.match(records[0], /\d{2}:\d{2}[\s\S]*Отбор[\s\S]*A-1-2[\s\S]*3 шт/);
     assert.match(records[1], /Перемещение[\s\S]*A-1-1 → A-1-2[\s\S]*4 шт/);

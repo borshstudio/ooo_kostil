@@ -101,9 +101,8 @@ compactMap.addEventListener('change', syncStockDisclosure);
 syncStockDisclosure();
 let connected = false;
 let session = 0;
-let loading = false;
+const pendingRefreshes = new Map();
 let submitting = false;
-let refreshQueued = false;
 let openFormRequest = 0;
 let lastUpdate = null;
 let mapError = '';
@@ -163,7 +162,6 @@ doLogin = async function () {
     applyCells(cells);
     S.user = byId('login').value.trim();
     go(3);
-    void refresh(true);
   } catch (error) {
     service.hidden = false;
     notifyError(error);
@@ -176,6 +174,7 @@ doLogin = async function () {
 function disconnect() {
   connected = false;
   session++;
+  pendingRefreshes.clear();
   pendingStock.clear();
   hideVoice();
   discardTaskDraft();
@@ -829,10 +828,12 @@ async function applyVoice() {
 }
 
 async function requestPlacement() {
+  if (placementButton.disabled) return;
   const productId = byId('live-order-product').value;
   const quantity = byId('live-qty').valueAsNumber;
   if (!validateTask({productId, quantity})) return;
   const revision = ++adviceRevision;
+  placementButton.disabled = true;
   suggestion = null;
   adviceBox.hidden = false;
   adviceBox.textContent = 'Подбираем адрес по остаткам и открытым заданиям…';
@@ -849,6 +850,8 @@ async function requestPlacement() {
       <button class="btn ghost" type="button" data-act="apply-placement">Выбрать</button>`;
   } catch (error) {
     if (revision === adviceRevision) adviceBox.textContent = error.message;
+  } finally {
+    placementButton.disabled = false;
   }
 }
 
@@ -953,65 +956,99 @@ createOrder = async function () {
   }
 };
 
-async function refresh(afterMutation = false) {
-  if (!connected) return;
-  if (loading) {
-    refreshQueued ||= afterMutation;
+async function refreshPart(key, load, afterMutation = false) {
+  const pending = pendingRefreshes.get(key);
+  if (pending) {
+    pending.queued ||= afterMutation;
     return;
   }
-  const currentSession = session;
-  loading = true;
+  const request = {queued:false};
+  pendingRefreshes.set(key, request);
   try {
-    await Promise.all([
-      callHost('cells').then(cells => {
-        if (currentSession !== session) return;
+    await load(() => pendingRefreshes.get(key) === request && !request.queued);
+  } finally {
+    if (pendingRefreshes.get(key) === request) {
+      pendingRefreshes.delete(key);
+      if (request.queued) void refreshPart(key, load);
+    }
+  }
+}
+
+function refresh(afterMutation = false) {
+  if (!connected) return;
+  const page = S.active;
+  if (page === 3 || page === 7 || page === 10 || afterMutation) {
+    void refreshPart('cells', async isCurrent => {
+      try {
+        const cells = await callHost('cells');
+        if (!isCurrent()) return;
         mapError = '';
         dashboard.errors.delete('cells');
         applyCells(cells);
-      }, error => {
-        if (currentSession !== session) return;
-        mapError = error.message;
+      } catch (error) {
+        if (!isCurrent()) return;
+        mapError = `Не удалось обновить карту. ${error.message}`;
         dashboard.errors.set('cells', 'Схема склада временно недоступна.');
         renderMap();
         if (S.active === 10) renderTools();
-      }),
-      callHost('tasks').then(tasks => {
-        if (currentSession !== session || refreshQueued) return;
+        if (S.active === 3) renderDashboard();
+      }
+    }, afterMutation);
+  }
+  if (page === 3 || page === 5 || afterMutation) {
+    void refreshPart('tasks', async isCurrent => {
+      try {
+        const tasks = await callHost('tasks');
+        if (!isCurrent()) return;
         taskError = '';
         D.orders = tasks;
         dashboard.tasks = tasks;
         dashboard.updated.set('tasks', Date.now());
         dashboard.errors.delete('tasks');
-        renderOrders();
         if (S.selOrder) openOrder(S.selOrder);
-      }, error => {
-        if (currentSession !== session) return;
+      } catch (error) {
+        if (!isCurrent()) return;
         taskError = error.message;
         dashboard.errors.set('tasks', 'Задания временно недоступны.');
-        renderOrders();
-      }),
-      callHost('operations').then(operations => {
-        if (currentSession !== session) return;
+      }
+      renderOrders();
+      if (S.active === 3) renderDashboard();
+    }, afterMutation);
+  }
+  if (page === 3) {
+    void refreshPart('operations', async isCurrent => {
+      try {
+        const operations = await callHost('operations');
+        if (!isCurrent()) return;
         dashboard.operations = operations;
         dashboard.updated.set('operations', Date.now());
         dashboard.errors.delete('operations');
-      }, () => {
-        if (currentSession !== session) return;
+      } catch (_) {
+        if (!isCurrent()) return;
         dashboard.errors.set('operations', 'Журнал операций временно недоступен.');
-      }),
-      chosenAddress ? refreshCell(chosenAddress) : null,
-      selectedProduct ? refreshStock(selectedProduct) : null,
-      S.active === 8 && !readingVoice && !submitting ? refreshSourceChoices(undefined, true) : null,
-    ]);
-  } finally {
-    loading = false;
-    if (S.active === 3) renderDashboard();
-    if (refreshQueued || currentSession !== session) {
-      refreshQueued = false;
-      void refresh();
-    }
+      }
+      if (S.active === 3) renderDashboard();
+    });
+  }
+  if (page === 7) {
+    void refreshPart('mapDetails', async () => {
+      await Promise.all([
+        chosenAddress ? refreshCell(chosenAddress) : null,
+        selectedProduct ? refreshStock(selectedProduct) : null,
+      ]);
+    });
+  }
+  if (page === 8 && !readingVoice && !submitting) {
+    void refreshPart('taskSource', () => refreshSourceChoices(undefined, true));
   }
 }
+
+const navigate = go;
+go = function (id) {
+  const previous = S.active;
+  navigate(id);
+  if (id !== previous && !submitting) refresh();
+};
 
 body(6).querySelector('.head p').textContent = 'Локальные черновики закупок на время работы приложения';
 body(6).querySelector('h2').textContent = 'Черновики закупок';
