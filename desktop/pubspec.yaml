@@ -21,6 +21,6 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   fonts:
-    - family: Inter
+    - family: Montserrat
       fonts:
-        - asset: assets/fonts/Inter.ttf
+        - asset: assets/fonts/Montserrat.ttf

@@ -275,7 +275,7 @@ ThemeData warehouseTheme([Brightness brightness = Brightness.light]) {
   final base = ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
-    fontFamily: 'Inter',
+    fontFamily: 'Montserrat',
     visualDensity: VisualDensity.compact,
     extensions: [c],
     scaffoldBackgroundColor: c.bg,
