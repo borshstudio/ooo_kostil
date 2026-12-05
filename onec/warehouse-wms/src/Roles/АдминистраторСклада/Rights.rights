@@ -67,6 +67,13 @@
 		</right>
 	</object>
 	<object>
+		<name>HTTPService.Warehouse.URLTemplate.Barcodes.Method.POST</name>
+		<right>
+			<name>Use</name>
+			<value>true</value>
+		</right>
+	</object>
+	<object>
 		<name>HTTPService.Warehouse.URLTemplate.Operations.Method.GET</name>
 		<right>
 			<name>Use</name>
