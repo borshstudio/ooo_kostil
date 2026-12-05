@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'core/warehouse_snapshot.dart';
 import 'task_details.dart';
 import 'task_dialog.dart';
 import 'warehouse.dart';
@@ -27,7 +28,8 @@ class OperatorScreen extends StatefulWidget {
   State<OperatorScreen> createState() => _OperatorScreenState();
 }
 
-class _OperatorScreenState extends State<OperatorScreen> {
+class _OperatorScreenState extends State<OperatorScreen>
+    with WidgetsBindingObserver {
   final _query = TextEditingController();
   final _taskSearch = TextEditingController();
   final _cellRevision = ValueNotifier(0);
@@ -64,17 +66,22 @@ class _OperatorScreenState extends State<OperatorScreen> {
   int _cellRequest = 0;
   int _searchRequest = 0;
   int _stockRequest = 0;
-  int _taskRequest = 0;
+  late final _reader = SnapshotReader(widget.api);
+  WarehouseSnapshot? _snapshot;
+  int _failures = 0;
+  bool _paused = false;
+  bool get _offline => _failures >= 2;
 
   @override
   void initState() {
     super.initState();
-    _refresh();
-    _poll = Timer.periodic(const Duration(seconds: 5), (_) => _refresh());
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_refresh());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     _debounce?.cancel();
     _query.dispose();
@@ -84,110 +91,141 @@ class _OperatorScreenState extends State<OperatorScreen> {
     super.dispose();
   }
 
-  Future<void> _refresh() async {
-    if (_refreshing) return;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final paused =
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached;
+    if (_paused == paused) return;
+    _paused = paused;
+    _poll?.cancel();
+    if (!_paused) {
+      if (_refreshing) {
+        _refreshAfterMutation = true;
+      } else {
+        unawaited(_refresh());
+      }
+    }
+  }
+
+  void _schedulePoll() {
+    _poll?.cancel();
+    if (_paused) return;
+    final seconds = switch (_failures) {
+      < 2 => 3,
+      2 => 6,
+      3 => 12,
+      _ => 30,
+    };
+    _poll = Timer(Duration(seconds: seconds), _refresh);
+  }
+
+  Future<void> _refresh({bool full = false}) async {
+    if (_refreshing || _paused) return;
+    _poll?.cancel();
+    final selectedProduct = _product;
+    final stockRequest = _stockRequest;
     setState(() => _refreshing = true);
     try {
-      await Future.wait([
-        _loadMap(),
-        _loadJournal(),
-        _loadTasks(),
-        if (_address case final address?) _loadCell(address),
-        if (_product case final product?) _loadStock(product),
-        if (_searchError != null &&
-            (_section == _Section.catalog || _section == _Section.map))
-          _search(_query.text.trim(), ++_searchRequest),
-      ]);
+      final (snapshot, stock) = await (
+        _reader.read(
+          previous: _snapshot,
+          full: full,
+          onInitialLayout: (cells) {
+            if (mounted && !_paused) setState(() => _cells = cells);
+          },
+        ),
+        selectedProduct == null
+            ? Future<List<StockPosition>>.value(const [])
+            : widget.api.stock(selectedProduct.id),
+      ).wait;
+      if (!mounted || _paused) return;
+      final now = DateTime.now();
+      setState(() {
+        _snapshot = snapshot;
+        _cells = snapshot.cells;
+        _operations = snapshot.operations;
+        _tasks = snapshot.tasks;
+        _lastUpdate = _journalUpdatedAt = _tasksUpdatedAt = now;
+        _overviewError = _journalError = _tasksError = null;
+        _failures = 0;
+        if (_address case final address?) {
+          _cellRequest++;
+          _items = snapshot.contents[address];
+          _cellError = null;
+          _cellUpdatedAt = _items == null ? null : now;
+          if (_items == null) _address = null;
+        }
+        if (selectedProduct != null && stockRequest == _stockRequest) {
+          _stock = {
+            for (final entry in stock)
+              if (entry.quantity > 0) entry.address: entry.quantity,
+          };
+          _stockUpdatedAt = now;
+          _stockError = null;
+        }
+        if (_lastTask case final recent?) {
+          _lastTask =
+              _tasks.where((task) => task.id == recent.id).firstOrNull ??
+              recent;
+        }
+      });
+      _cellRevision.value++;
+    } on ParallelWaitError<
+      (WarehouseSnapshot?, List<StockPosition>?),
+      (AsyncError?, AsyncError?)
+    > catch (failure) {
+      if (!mounted || _paused) return;
+      final (read, stock) = failure.errors;
+      final error = read?.error;
+      setState(() {
+        _failures++;
+        if (stock != null && stockRequest == _stockRequest) {
+          _stockError = _message(stock.error, 'Не удалось загрузить остатки.');
+        }
+        if (error
+            is ParallelWaitError<
+              (
+                List<WarehouseCell>?,
+                List<WarehouseTask>?,
+                List<WarehouseOperation>?,
+              ),
+              (AsyncError?, AsyncError?, AsyncError?)
+            >) {
+          final (map, tasks, journal) = error.errors;
+          _overviewError = map == null
+              ? null
+              : _message(map.error, 'Не удалось обновить карту.');
+          _tasksError = tasks == null
+              ? null
+              : _message(tasks.error, 'Не удалось обновить задания.');
+          _journalError = journal == null
+              ? null
+              : _message(journal.error, 'Не удалось обновить журнал.');
+        } else if (error != null) {
+          _overviewError = _message(
+            error,
+            'Не удалось обновить содержимое склада.',
+          );
+        }
+      });
     } finally {
       if (mounted) {
         setState(() => _refreshing = false);
-        if (_refreshAfterMutation) {
+        if (_refreshAfterMutation && !_paused) {
           _refreshAfterMutation = false;
-          unawaited(_refresh());
+          unawaited(_refresh(full: true));
+        } else {
+          _schedulePoll();
         }
       }
     }
   }
 
-  Future<void> _loadMap() async {
-    try {
-      final cells = [...await widget.api.cells()];
-      if (!mounted) return;
-      cells.sort((a, b) {
-        final zone = a.zone.compareTo(b.zone);
-        if (zone != 0) return zone;
-        final row = a.row.compareTo(b.row);
-        return row == 0 ? a.column.compareTo(b.column) : row;
-      });
-      final hadSelection = _address != null;
-      setState(() {
-        _cells = cells;
-        _overviewError = null;
-        _lastUpdate = DateTime.now();
-        if (_address != null &&
-            !cells.any((cell) => cell.address == _address)) {
-          _address = null;
-          _items = null;
-          _cellUpdatedAt = null;
-          _cellError = null;
-          _cellRequest++;
-        }
-      });
-      if (hadSelection) _cellRevision.value++;
-    } catch (error) {
-      if (mounted) {
-        setState(
-          () => _overviewError = _message(
-            error,
-            'Не удалось обновить данные склада.',
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _loadJournal() async {
-    try {
-      final operations = await widget.api.operations();
-      if (!mounted) return;
-      setState(() {
-        _operations = operations;
-        _journalError = null;
-        _journalUpdatedAt = DateTime.now();
-      });
-    } catch (error) {
-      if (mounted) {
-        setState(
-          () => _journalError = _message(error, 'Не удалось обновить журнал.'),
-        );
-      }
-    }
-  }
-
-  Future<void> _loadTasks() async {
-    final request = ++_taskRequest;
-    try {
-      final tasks = await widget.api.tasks();
-      if (!mounted || request != _taskRequest) return;
-      setState(() {
-        _tasks = tasks;
-        _tasksUpdatedAt = DateTime.now();
-        _tasksError = null;
-        if (_lastTask case final recent?) {
-          _lastTask =
-              tasks.where((task) => task.id == recent.id).firstOrNull ?? recent;
-        }
-      });
-    } catch (error) {
-      if (!mounted || request != _taskRequest) return;
-      setState(
-        () => _tasksError = _message(error, 'Не удалось обновить задания.'),
-      );
-    }
-  }
+  Future<void> _manualRefresh() => _refresh(full: true);
 
   void _recordTask(WarehouseTask task) {
-    _taskRequest++;
     setState(() {
       _tasks = [task, ..._tasks.where((current) => current.id != task.id)];
       _selectedTaskId = task.id;
@@ -201,7 +239,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
       _refreshAfterMutation = true;
       return;
     }
-    await _refresh();
+    await _refresh(full: true);
   }
 
   void _navigate(_Section section) {
@@ -223,11 +261,11 @@ class _OperatorScreenState extends State<OperatorScreen> {
   Future<void> _selectCell(String address) async {
     setState(() {
       _address = address;
-      _items = null;
-      _cellUpdatedAt = null;
+      _items = _snapshot?.contents[address];
+      _cellUpdatedAt = _items == null ? null : _lastUpdate;
       _cellError = null;
     });
-    unawaited(_loadCell(address));
+    if (_items == null) unawaited(_loadCell(address));
     final issueTask = await showDialog<bool>(
       context: context,
       builder: (context) => ValueListenableBuilder<int>(
@@ -331,7 +369,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
   }
 
   Future<void> _newTask({String? address}) async {
-    if (_taskOpen || _cells.isEmpty) return;
+    if (_taskOpen || _cells.isEmpty || _offline) return;
     _taskOpen = true;
     try {
       final result = await showDialog<Object>(
@@ -389,7 +427,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
                           icon: Icons.cloud_off_outlined,
                           text: _withLastUpdate(error, _lastUpdate),
                           action: TextButton(
-                            onPressed: _refresh,
+                            onPressed: _manualRefresh,
                             child: const Text('Повторить'),
                           ),
                         ),
@@ -430,7 +468,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
                             icon: Icons.cloud_off_outlined,
                             text: _withLastUpdate(error, _journalUpdatedAt),
                             action: TextButton(
-                              onPressed: _refresh,
+                              onPressed: _manualRefresh,
                               child: const Text('Повторить'),
                             ),
                           ),
@@ -475,12 +513,16 @@ class _OperatorScreenState extends State<OperatorScreen> {
         ),
         if (MediaQuery.sizeOf(context).width >= 630)
           _ConnectionBadge(
-            label: _overviewError != null
-                ? 'Связь недоступна'
+            label: _offline
+                ? _withLastUpdate('Нет связи', _lastUpdate)
+                : _failures > 0
+                ? 'Связь нестабильна'
                 : _lastUpdate == null
                 ? 'Подключение'
-                : '1С на связи',
-            color: _overviewError != null
+                : 'Подключено',
+            color: _offline
+                ? context.colors.danger
+                : _failures > 0
                 ? context.colors.warning
                 : context.colors.success,
           ),
@@ -493,7 +535,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
         ),
         IconButton(
           tooltip: 'Обновить данные',
-          onPressed: _refreshing ? null : _refresh,
+          onPressed: _refreshing ? null : _manualRefresh,
           icon: Icon(Icons.refresh),
         ),
         if (widget.onDisconnect != null)
@@ -504,7 +546,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
           ),
         const SizedBox(width: 6),
         FilledButton.icon(
-          onPressed: _cells.isEmpty ? null : () => _newTask(),
+          onPressed: _cells.isEmpty || _offline ? null : () => _newTask(),
           icon: Icon(Icons.add, size: 19),
           label: const Text('Новое задание'),
         ),
@@ -694,7 +736,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
             icon: Icons.cloud_off_outlined,
             text: _withLastUpdate(error, _tasksUpdatedAt),
             action: TextButton(
-              onPressed: _refresh,
+              onPressed: _manualRefresh,
               child: const Text('Повторить'),
             ),
           ),

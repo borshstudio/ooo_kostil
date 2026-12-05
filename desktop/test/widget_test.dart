@@ -105,7 +105,7 @@ void main() {
 
       api.offline = false;
       api.quantity = 9;
-      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 6));
       await tester.pumpAndSettle();
       expect(find.textContaining('Остатки недоступны.'), findsNothing);
       expect(find.text('A-1-3 · 9 шт.'), findsOneWidget);
