@@ -15,11 +15,13 @@ class OperatorScreen extends StatefulWidget {
     super.key,
     required this.api,
     required this.isDemo,
+    this.ownsApi = true,
     this.onDisconnect,
   });
 
   final WarehouseApi api;
   final bool isDemo;
+  final bool ownsApi;
   final VoidCallback? onDisconnect;
 
   @override
@@ -79,7 +81,7 @@ class _OperatorScreenState extends State<OperatorScreen> {
     _query.dispose();
     _taskSearch.dispose();
     _cellRevision.dispose();
-    widget.api.close();
+    if (widget.ownsApi) widget.api.close();
     super.dispose();
   }
 
