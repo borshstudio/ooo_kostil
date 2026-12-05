@@ -219,7 +219,7 @@ try {
       '.dispatchEvent(new FocusEvent("blur", {relatedTarget:null}))');
     const stockAt = address => '[data-act=stock-cell][data-address="' + address + '"]';
     const tileAt = address => '[data-act=live-cell][data-address="' + address + '"]';
-    const refreshMap = () => click(action(7, 'refresh-live'));
+    const refreshMap = () => inspect('refresh()');
     const typeChoice = async (id, text) => {
       await focus('#' + id + '-choice');
       await set('#' + id + '-choice', text, 'input');
@@ -273,12 +273,15 @@ try {
     journalGate = slowJournal.promise;
     await click(action(3, 'refresh-live'));
     await until('Dashboard must request the journal', () => journalReads > beforeJournal);
-    await click('#frame3 [data-nav="10"]');
-    await waitFrame(10);
-    await waitText('#tools-empty-count', '40');
-    await pointerClick('#tools-empty [data-address="A-1-2"]');
+    assert.equal(await inspect('Boolean(document.querySelector("#frame6, #frame9, #frame10"))'), false);
+    await click('#frame3 [data-nav="11"]');
+    await waitFrame(11);
+    await waitText('#catalog-list', box.name);
+    await set('#catalog-query', box.name, 'input');
+    assert.equal(await inspect('document.querySelectorAll("#catalog-list [data-product]").length'), 1);
+    await click('#catalog-list [data-act=catalog-product]');
     await waitFrame(7);
-    await waitText('#cellInfo', 'A-1-2');
+    assert.equal(await inspect(q('#live-product') + '.value'), box.id);
     await until('Initial map read finished', () => inspect('!pendingRefreshes.has("cells")'));
     quantities.set('A-1-1', 1);
     await refreshMap();
@@ -287,15 +290,7 @@ try {
     slowJournal.resolve();
     journalGate = undefined;
     quantities.clear();
-    await click('#frame7 [data-nav="10"]');
-    await choose('tools-cell', 'а 1 12', 'A-1-12', true);
-    await waitFrame(7);
-    await waitText('#cellInfo', 'A-1-12');
-    await click('#frame7 [data-nav="10"]');
-    await click(action(10, 'tools-placement'));
-    await waitFrame(8);
-    await waitText('#live-type-choice', 'Размещение');
-    await click('#frame8 [data-nav="3"]');
+    await click('#frame7 [data-nav="3"]');
     await focus('#frame3 [data-nav="7"]');
     await key('Enter', 13);
     await waitFrame(7);
@@ -312,6 +307,32 @@ try {
       assert.ok(await mapTilesFit(), 'Map labels must stay on one line at width ' + width);
     }
     await cdp.call('Emulation.clearDeviceMetricsOverride', {});
+    assert.equal(await inspect(`document.querySelector('#mapArea .sector .cells').children.length`), 20);
+    assert.ok(await inspect(`Array.from(document.querySelector('#mapArea .sector .cells').children)
+      .every(tile => tile.offsetTop === document.querySelector('#mapArea .sector .cells').firstElementChild.offsetTop)`));
+    const camera = () => inspect(q('#mapArea') + '.style.transform');
+    const beforeZoom = await camera();
+    await click('[data-map-control=in]');
+    assert.notEqual(await camera(), beforeZoom);
+    const beforePan = await camera();
+    const point = await inspect(`{const rect = document.querySelector('#mapViewport').getBoundingClientRect();
+      ({x:rect.left + 60,y:rect.top + 60});}`);
+    await cdp.call('Input.dispatchMouseEvent', {type:'mousePressed', ...point, button:'left', buttons:1, clickCount:1});
+    await cdp.call('Input.dispatchMouseEvent', {type:'mouseMoved', x:point.x+70, y:point.y+40, buttons:1});
+    await cdp.call('Input.dispatchMouseEvent', {type:'mouseReleased', x:point.x+70, y:point.y+40, button:'left', clickCount:1});
+    assert.notEqual(await camera(), beforePan);
+    assert.equal(await inspect(q('#cellInfo') + '.hidden'), true);
+    await click('[data-map-control=fit]');
+    await click(tileAt('A-1-1'));
+    await waitText('#cellInfo', 'A-1-1');
+    assert.equal(await inspect(q('#cellInfo') + '.hidden'), false);
+    await click(action(7, 'close-map-cell'));
+    assert.equal(await inspect(q('#cellInfo') + '.hidden'), true);
+    await click(tileAt('A-1-1'));
+    await click('#mapTitle');
+    assert.equal(await inspect(q('#cellInfo') + '.hidden'), true);
+    assert.equal(await inspect(q(tileAt('A-1-1')) + '.getAttribute("aria-pressed")'), 'false');
+
     await search('нет такого товара');
     await waitText('#live-product-options + [role=status]', 'Ничего не найдено');
     await key('Escape', 27);
@@ -321,8 +342,10 @@ try {
     await focus('#live-product-choice');
     await pointerClick('#live-product-choice');
     await waitText(optionAt('live-product', 0), box.name);
-    await until('Product list must contain a scrollable catalog', () =>
-      inspect(q('#live-product-options') + '.children.length === ' + products.length));
+    await until('Search starts with eight results', () =>
+      inspect(q('#live-product-options') + '.children.length === 8'));
+    await click('.choice-popup.is-open .choice-more');
+    assert.equal(await inspect(q('#live-product-options') + '.children.length'), 16);
     const productScroll = 'document.querySelector("#live-product-options").parentElement';
     const scrollTarget = await inspect(`{
       const {x, y} = ${q(optionAt('live-product', 0))}.getBoundingClientRect();
@@ -341,7 +364,7 @@ try {
     assert.equal(await inspect(productScroll + '.scrollTop'), 0);
     await windowBlur('#live-product-choice');
     await pointerClick(optionAt('live-product', 0));
-    assert.equal(await inspect(q('#live-product-choice') + '.value'), box.name);
+    assert.ok((await inspect(q('#live-product-choice') + '.value')).startsWith(box.name + ' · '));
     await waitText('#stock-status', 'Загружаем остатки');
     await waitText('#stock-status', 'Количество неизвестно');
     assert.equal(await read(stockAt('A-1-1')), undefined);
@@ -357,8 +380,12 @@ try {
     quantities.set('A-1-2', 2);
     await refreshMap();
     await pair(7, 2);
-    await focus(stockAt('A-1-2'));
-    assert.equal(await active('dataset.focusKey'), 'stock:A-1-2');
+    assert.equal(await inspect(q('#live-product-choice') + '.value'), box.name + ' · 9 шт.');
+    assert.equal(await read(tileAt('A-1-1')), '7 шт.');
+    assert.equal(await read(tileAt('A-1-2')), '2 шт.');
+    assert.equal(await read(tileAt('B-1-1')), 'B-1-1');
+
+    assert.equal(await inspect(q('.stock-panel') + '.hidden'), true);
     assert.ok(await inspect(q(tileAt('A-1-1')) + '.classList.contains("stock-match")'));
     assert.ok(await inspect(q(tileAt('A-1-2')) + '.classList.contains("stock-match")'));
     await waitText('#cellInfo', box.name);
@@ -368,7 +395,7 @@ try {
     await waitText('#stock-status', 'Последнее обновление: ' + lastStockTime);
     await waitText(stockAt('A-1-2'), '2 шт. · устарело');
     await waitText('#cellInfo', 'Данные ячейки устарели');
-    assert.equal(await active('dataset.focusKey'), 'stock:A-1-2');
+    assert.equal(await inspect(q('.stock-panel') + '.hidden'), true);
     failStock = failCell = false;
     quantities.clear();
     await pair(0, 0);
@@ -398,7 +425,7 @@ try {
     assert.match(await read(stockAt('B-1-3')), /2 шт/);
     await chooseBox();
     await pair(0, 0);
-    console.log('PASS login, dashboard, operator tools, map geometry, keyboard and pointer choices, stock and connection recovery');
+    console.log('PASS login, dashboard, product catalog, map geometry, keyboard and pointer choices, stock and connection recovery');
 
     const draftFromVoice = async command => {
       await click(action(8, 'voice-task'));
@@ -426,6 +453,7 @@ try {
       await click('.frame.active [data-nav="7"]');
       await waitFrame(7);
     };
+    await click(tileAt('A-1-1'));
     await click(action(7, 'live-cell-order'));
     await waitFrame(8);
     await until('Form products not loaded', () => inspect(q('#live-order-product') + '.options.length === ' + (products.length + 1)));

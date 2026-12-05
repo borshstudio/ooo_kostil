@@ -110,6 +110,9 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
       final dashboard = await rootBundle.loadString(
         'assets/prototype/dashboard.js',
       );
+      final rackScene = await rootBundle.loadString(
+        'assets/prototype/rack_scene.js',
+      );
       final styles = await rootBundle.loadString(
         'packages/ui_kit/warehouse.css',
       );
@@ -136,6 +139,7 @@ window.chrome.webview.addEventListener('message', event => window.receiveWarehou
 }
 ''')
           .replaceFirst('/* MODE */ false', widget.useMock.toString())
+          .replaceFirst('/* RACK_SCENE */', rackScene)
           .replaceFirst('/* CHOICES */', choices)
           .replaceFirst('/* DASHBOARD_ADAPTER */', dashboard)
           .replaceFirst(

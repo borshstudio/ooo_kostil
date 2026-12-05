@@ -90,15 +90,9 @@ stockPanel.setAttribute('aria-labelledby', 'stock-title');
 stockPanel.innerHTML = `<details id="stock-details" open>
   <summary id="stock-title">Остатки товара</summary>
   <p id="stock-status" role="status"></p><ul id="stock-list"></ul></details>`;
-const mapAreaFrame = mapArea().parentElement;
-const mapAndStock = document.createElement('div');
-mapAndStock.className = 'map-and-stock';
-mapAreaFrame.before(mapAndStock);
-mapAndStock.append(mapAreaFrame, byId('cellInfo'), stockPanel);
-const compactMap = matchMedia('(max-width: 1000px)');
-const syncStockDisclosure = () => { byId('stock-details').open = !compactMap.matches; };
-compactMap.addEventListener('change', syncStockDisclosure);
-syncStockDisclosure();
+// Keep product lookup data available until its panel has a new location.
+stockPanel.hidden = true;
+document.querySelector('.warehouse-plan').after(stockPanel);
 let connected = false;
 let session = 0;
 const pendingRefreshes = new Map();
@@ -124,7 +118,16 @@ let catalogPending = null;
 let submissionNotice = '';
 let selectedProduct = '';
 const mapProduct = byId('live-product');
-const mapChoice = mountChoice(mapProduct, {searchable:true, placeholder:'Название товара или артикул', onOpen:loadMapProducts});
+let mapVisibleProducts = [];
+const mapChoice = mountChoice(mapProduct, {
+  searchable:true, placeholder:'Название товара или артикул', pageSize:8,
+  onOpen:() => void loadMapProducts(),
+  onVisible:ids => {
+    mapVisibleProducts = ids;
+    if (S.active === 7) requestProductAmounts(ids.length ? 250 : 0);
+  },
+  optionSuffix: mapProductAmount,
+});
 
 const notifyError = error => toast(error.message, true);
 const updated = date => date?.toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit', second:'2-digit'});
@@ -176,6 +179,11 @@ function disconnect() {
   session++;
   pendingRefreshes.clear();
   pendingStock.clear();
+  mapVisibleProducts = [];
+  catalogAmountCache.clear();
+  clearTimeout(catalogAmountTimer);
+  catalogAmountTimer = null;
+  catalogLimit = catalogPageSize;
   hideVoice();
   discardTaskDraft();
   chosenAddress = chosenZone = null;
@@ -191,6 +199,10 @@ function disconnect() {
   renderOrders();
   closeOrder();
   catalog = catalogPending = null;
+  catalogRows = [];
+  catalogMessage = '';
+  byId('catalog-query').value = '';
+  renderProductCatalog();
   mapProduct.replaceChildren(new Option('', ''));
   mapChoice.refresh();
   mapProduct.dispatchEvent(new Event('change'));
@@ -220,7 +232,6 @@ function applyCells(cells) {
   renderMap();
   if (S.active === 8 && !submitting) syncDestinationChoices();
   if (S.active === 3) renderDashboard();
-  if (S.active === 10) renderTools();
 }
 
 function groupCells(cells, field) {
@@ -233,8 +244,55 @@ function groupCells(cells, field) {
   return groups;
 }
 
+const heatWindowDays = 7;
+
+function mapHeat(zones) {
+  const operations = dashboard.operations;
+  const byCell = new Map();
+  let total = 0;
+  let max = 0;
+  if (!mapView.heat) return {byCell, max};
+  const legend = byId('mapHeatLegend');
+  if (operations === null) {
+    legend.textContent = dashboard.errors.has('operations')
+      ? 'Журнал отборов недоступен.'
+      : 'Загружаем журнал отборов…';
+    return {byCell, max};
+  }
+  const product = selectedProduct ? catalog?.find(item => item.id === selectedProduct) : null;
+  if (selectedProduct && (!product || catalog.filter(item => item.name === product.name).length !== 1)) {
+    legend.textContent = 'Историю этого товара нельзя однозначно определить по названию.';
+    return {byCell, max};
+  }
+  const cutoff = Date.now() - heatWindowDays * 86400_000;
+  const known = new Set([...zones.values()].flat().map(cell => cell.address));
+  for (const op of operations) {
+    if (op.type !== 'Отбор' || !known.has(op.from) || op.quantity <= 0 ||
+        !(Date.parse(op.completedAt) >= cutoff) ||
+        (product && op.product !== product.name)) continue;
+    const count = (byCell.get(op.from) ?? 0) + 1;
+    byCell.set(op.from, count);
+    max = Math.max(max, count);
+    total++;
+  }
+  legend.textContent = `За ${heatWindowDays} дней · ${product ? product.name + ' · ' : ''}${formatCount(total)} отборов · ${max ? 'цвет от 0 до ' + max + ' на ячейку' : 'нет активности'}${dashboard.errors.has('operations') ? ' · данные устарели' : ''}`;
+  if (max) {
+    const scale = document.createElement('span');
+    scale.className = 'heat-gradient';
+    scale.setAttribute('aria-hidden', 'true');
+    legend.append(scale);
+  }
+  return {byCell, max};
+}
+
+mapHeatToggled = function (enabled) {
+  renderMap();
+  if (enabled) refresh();
+};
+
 renderMap = function () {
   const zones = groupCells(allCells, 'zone');
+  const heat = mapHeat(zones);
   const warehouse = WHD[0];
   const label = mapError
     ? `${mapError}${lastUpdate ? ' Последнее обновление: ' + updated(lastUpdate) : ''}`
@@ -250,17 +308,21 @@ renderMap = function () {
     const count = cells.filter(c => c.occupied).length;
     const rows = groupCells(cells, 'row');
     const columns = [...new Set(cells.map(c => c.column))].sort((a,b) => a-b);
-    const displayColumns = rows.size === 1 ? Math.min(5, columns.length) : columns.length;
-    const tiles = [...rows.values()].map(shelves => {
+    const displayColumns = columns.length;
+    const tiles = [...rows].sort(([a],[b]) => Number(a) - Number(b)).map(([,shelves]) => {
       const positions = new Map(shelves.map(cell => [cell.column, cell]));
       return `<div class="cells" style="--column-count:${displayColumns}">${columns.map(column => {
         const c = positions.get(column);
         if (!c) return '<span></span>';
         const quantity = stock?.get(c.address);
-        const description = `${c.address} · ${c.occupied ? 'Занята' : 'Свободна'}${quantity ? ' · ' + quantity + ' шт.' + (stockError ? ' · устарело' : '') : ''}`;
-        return `<button type="button" class="cell ${c.occupied ? '' : 'e'} ${c.address === chosenAddress ? 'sel' : ''} ${quantity > 0 ? 'stock-match' : ''}"
+        const picks = heat.byCell.get(c.address) ?? 0;
+        const temperature = picks ? (35 + 65 * picks / heat.max).toFixed(2) : 0;
+        const heatStyle = picks ? ` style="--heat-strength:${temperature}%"` : '';
+        const heatDescription = mapView.heat && heat.max ? ` · отборов за 7 дней: ${picks}` : '';
+        const description = `${c.address} · ${c.occupied ? 'Занята' : 'Свободна'}${quantity ? ' · ' + quantity + ' шт.' + (stockError ? ' · устарело' : '') : ''}${heatDescription}`;
+        return `<button type="button"${heatStyle} class="cell ${picks ? 'hot-cell' : ''} ${c.occupied ? '' : 'e'} ${c.address === chosenAddress ? 'sel' : ''} ${quantity > 0 ? 'stock-match' : ''}"
           data-act="live-cell" data-address="${esc(c.address)}" data-focus-key="cell:${esc(c.address)}" aria-pressed="${c.address === chosenAddress}" aria-label="${esc(description)}" title="${esc(description)}"
-          >${esc(c.address)}${c.occupied ? '<span class="bar" style="width:100%"></span>' : ''}${quantity > 0 ? '<span class="match-dot" aria-hidden="true"></span>' : ''}</button>`;
+          >${quantity > 0 ? formatCount(quantity) + ' шт.' : esc(c.address)}${c.occupied ? '<span class="bar" style="width:100%"></span>' : ''}${quantity > 0 ? '<span class="match-dot" aria-hidden="true"></span>' : ''}</button>`;
       }).join('')}</div>`;
     }).join('');
     return `<div class="sector ${zone === chosenZone ? 'sel' : ''}" data-act="sector" data-s="${si}">
@@ -268,10 +330,12 @@ renderMap = function () {
   }).join('') || `<div class="empty" style="grid-column:1/-1">${connected && lastUpdate ? 'В схеме склада пока нет ячеек' : 'Ожидание данных склада…'}</div>`);
   renderCell();
   renderStock();
+  mapView.rendered();
 };
 
 function renderCell() {
   const info = byId('cellInfo');
+  info.hidden = !chosenAddress;
   if (chosenAddress) {
     const details = cellDetails
       ? cellDetails.map(c => `<button class="cell-product" type="button" data-act="cell-product"
@@ -281,15 +345,9 @@ function renderCell() {
     const warning = cellError && (cellUpdated
       ? `Данные ячейки устарели. Последнее обновление: ${updated(cellUpdated)}. ${cellError}`
       : `Содержимое ячейки неизвестно. ${cellError}`);
-    renderControls(info, `<div class="cell-summary"><strong>Содержимое ячейки <span class="code">${esc(chosenAddress)}</span></strong>
-      <span>${details}${warning ? '<br>' + esc(warning) : ''}</span></div>
+    renderControls(info, `${cellPanelHeader(chosenAddress)}
+      <div class="cell-summary"><span>${details}${warning ? '<br>' + esc(warning) : ''}</span></div>
       <button class="btn" data-act="live-cell-order" data-focus-key="cell-order">${ic('plus')} Создать задание</button>`);
-  } else if (chosenZone) {
-    const cells = allCells.filter(c => c.zone === chosenZone);
-    renderControls(info, `<span class="code">${esc(chosenZone)}</span>
-      <span><b>Сектор «${esc(chosenZone)}»</b> · ${cells.length} ячеек · занято ${cells.filter(c => c.occupied).length}</span>`);
-  } else {
-    renderControls(info, '<span class="mut">Выберите сектор или ячейку на карте склада</span>');
   }
 }
 
@@ -323,7 +381,7 @@ function selectCell(address, reveal = false) {
   if (reveal) {
     const tile = [...mapArea().querySelectorAll('[data-address]')]
       .find(button => button.dataset.address === address);
-    tile?.scrollIntoView({block:'nearest'});
+    mapView.reveal(tile);
   }
   void refreshCell(address);
 }
@@ -335,6 +393,16 @@ function clearCellSelection() {
   cellUpdated = null;
   cellError = '';
 }
+
+dismissMapSelection = function () {
+  if (chosenAddress === null && chosenZone === null) return;
+  chosenZone = null;
+  clearCellSelection();
+  mapArea().querySelectorAll('.sel').forEach(element => element.classList.remove('sel'));
+  mapArea().querySelectorAll('[aria-pressed=true]').forEach(element => element.setAttribute('aria-pressed', 'false'));
+  renderCell();
+  mapView.rendered();
+};
 
 pick = function (si) {
   const zone = [...new Set(allCells.map(c => c.zone))][si];
@@ -370,11 +438,20 @@ function renderStock() {
     }).join(''));
 }
 
+function mapProductAmount(productId) {
+  if (selectedProduct === productId && stock) {
+    const total = [...stock.values()].reduce((sum, quantity) => sum + quantity, 0);
+    return formatCount(total) + ' шт.' + (stockError ? ' · устарело' : '');
+  }
+  return catalogAmount(productId);
+}
+
 function resetStock(productId) {
   stockRequest++;
   selectedProduct = productId;
   stock = stockUpdated = null;
   stockError = '';
+  mapChoice.refreshLabels();
   renderMap();
 }
 
@@ -447,12 +524,14 @@ async function refreshStock(productId) {
     const positions = await positiveStock(productId);
     if (request !== stockRequest || session !== currentSession || selectedProduct !== productId) return;
     stock = positions;
+    rememberProductAmount(productId, positions);
     stockUpdated = new Date();
     stockError = '';
   } catch (error) {
     if (request !== stockRequest || session !== currentSession || selectedProduct !== productId) return;
     stockError = error.message;
   }
+  mapChoice.refreshLabels();
   renderMap();
 }
 
@@ -543,14 +622,6 @@ sourceStatus.id = 'source-stock-status';
 sourceStatus.className = 'source-stock-status';
 sourceStatus.setAttribute('role', 'status');
 byId('live-from').parentElement.append(sourceStatus);
-const purchaseWarehouse = byId('nf-wh');
-const fixedWarehouse = document.createElement('input');
-fixedWarehouse.className = 'inp';
-fixedWarehouse.id = purchaseWarehouse.id;
-fixedWarehouse.value = purchaseWarehouse.value;
-fixedWarehouse.readOnly = true;
-fixedWarehouse.setAttribute('aria-label', 'Склад');
-purchaseWarehouse.replaceWith(fixedWarehouse);
 const taskFormTools = document.createElement('div');
 taskFormTools.className = 'tabs task-tools';
 taskFormTools.innerHTML = '<button class="btn ghost" type="button" data-act="voice-task">Заполнить голосом</button>';
@@ -878,7 +949,7 @@ async function loadFormProducts() {
   }
 }
 
-function openForm(address, placement = false) {
+function openForm(address) {
   hideVoice();
   if (draftDirty) {
     formNotice.textContent = 'Восстановлен черновик задания.';
@@ -890,7 +961,7 @@ function openForm(address, placement = false) {
   formCell = address ?? '';
   initialTaskProduct = address ? selectedProduct : '';
   formBack.innerHTML = `${ic('back')}${{
-    3: 'К дашборду', 5: 'К заданиям', 7: 'К карте', 10: 'К инструментам'
+    3: 'К дашборду', 5: 'К заданиям', 7: 'К карте'
   }[formOrigin] ?? 'К заданиям'}`;
   formNotice.textContent = '';
   discardTaskDraft();
@@ -904,7 +975,7 @@ function openForm(address, placement = false) {
   syncTaskChoices();
   updateAddressFields();
   go(8);
-  (placement ? productChoice : typeChoice).trigger.focus();
+  typeChoice.trigger.focus();
   void loadFormProducts();
 }
 
@@ -977,7 +1048,7 @@ async function refreshPart(key, load, afterMutation = false) {
 function refresh(afterMutation = false) {
   if (!connected) return;
   const page = S.active;
-  if (page === 3 || page === 7 || page === 10 || afterMutation) {
+  if (page === 3 || page === 7 || afterMutation) {
     void refreshPart('cells', async isCurrent => {
       try {
         const cells = await callHost('cells');
@@ -990,8 +1061,7 @@ function refresh(afterMutation = false) {
         mapError = `Не удалось обновить карту. ${error.message}`;
         dashboard.errors.set('cells', 'Схема склада временно недоступна.');
         renderMap();
-        if (S.active === 10) renderTools();
-        if (S.active === 3) renderDashboard();
+              if (S.active === 3) renderDashboard();
       }
     }, afterMutation);
   }
@@ -1015,7 +1085,7 @@ function refresh(afterMutation = false) {
       if (S.active === 3) renderDashboard();
     }, afterMutation);
   }
-  if (page === 3) {
+  if (page === 3 || (page === 7 && mapView.heat)) {
     void refreshPart('operations', async isCurrent => {
       try {
         const operations = await callHost('operations');
@@ -1028,6 +1098,7 @@ function refresh(afterMutation = false) {
         dashboard.errors.set('operations', 'Журнал операций временно недоступен.');
       }
       if (S.active === 3) renderDashboard();
+      if (S.active === 7 && mapView.heat) renderMap();
     });
   }
   if (page === 7) {
@@ -1046,62 +1117,106 @@ function refresh(afterMutation = false) {
 const navigate = go;
 go = function (id) {
   const previous = S.active;
+  if (previous === 7 && id !== 7) dismissMapSelection();
+  if ((previous === 11 && id !== 11) || (previous === 7 && id !== 7)) {
+    clearTimeout(catalogAmountTimer);
+    catalogAmountTimer = null;
+  }
   navigate(id);
   if (id !== previous && !submitting) refresh();
 };
 
-body(6).querySelector('.head p').textContent = 'Локальные черновики закупок на время работы приложения';
-body(6).querySelector('h2').textContent = 'Черновики закупок';
-body(6).querySelector('[data-act=form-new]').innerHTML = `${ic('plus')}Создать черновик`;
-body(9).querySelector('h2').textContent = 'Новый черновик закупки';
-body(9).querySelector('.backlink').innerHTML = `${ic('back')}К черновикам`;
-body(9).querySelector('[data-act=form-create]').textContent = 'Создать черновик';
-const renderPurchaseForms = renderForms;
-renderForms = function () {
-  if (D.forms.length) renderPurchaseForms();
-  else renderControls(byId('formList'), '<p class="empty">Черновиков пока нет.</p>');
-};
-const createDraft = createForm;
-createForm = function () {
-  const previous = D.forms.length;
-  createDraft();
-  if (D.forms.length > previous) {
-    D.forms[0].status = 'Черновик';
-    renderForms();
-  }
-};
+const catalogAmountCache = new Map();
+const catalogAmountsInFlight = new Set();
+const catalogStockConcurrency = 3;
+let catalogAmountTimer = null;
 
-const toolsCell = byId('tools-cell');
-const toolsChoice = mountChoice(toolsCell, {searchable:true, placeholder:'Например, A-1-2', normalize:normalizeAddress});
-let toolsAddresses = '';
-
-function renderTools() {
-  statusText(byId('tools-status'), mapError
-    ? `Схема склада временно недоступна.${lastUpdate ? ' Последнее обновление: ' + updated(lastUpdate) : ''}`
-    : `Ячеек на складе: ${allCells.length}`);
-  const addresses = allCells.map(cell => cell.address);
-  const signature = JSON.stringify(addresses);
-  if (signature !== toolsAddresses) {
-    toolsAddresses = signature;
-    populateChoice(toolsCell, toolsChoice, addresses.map(address => ({id:address, name:address})),
-      toolsCell.value, 'В схеме склада пока нет ячеек');
+function catalogAmount(productId) {
+  const entry = catalogAmountCache.get(productId);
+  if (!entry || entry.total == null) {
+    return entry && !catalogAmountsInFlight.has(productId) ? 'Недоступно' : '—';
   }
-  const empty = allCells.filter(cell => !cell.occupied);
-  statusText(byId('tools-empty-count'), String(empty.length));
-  renderControls(byId('tools-empty'), empty.map(({address}) =>
-    `<button class="btn ghost" type="button" data-act="tools-cell" data-address="${esc(address)}"
-      data-focus-key="tools:${esc(address)}">${esc(address)} ${ic('arrow')}</button>`
-  ).join('') || '<p>По схеме склада пустых ячеек нет.</p>');
+  return formatCount(entry.total) + ' шт.' + (entry.failed ? ' · устарело' : '');
 }
 
-function openMapCell(address) {
-  if (!address) return;
+function syncProductCatalog() {
+  catalogCanOpenMap = true;
+  catalogRows = (catalog ?? []).map(item => ({...item, amount:catalogAmount(item.id)}));
+  if (S.active === 11) renderProductCatalog();
+}
+
+function rememberProductAmount(productId, positions) {
+  const total = [...positions.values()].reduce((sum, quantity) => sum + quantity, 0);
+  catalogAmountCache.set(productId, {total, until:Date.now() + 60_000});
+}
+
+function loadVisibleProductAmounts() {
+  if (!connected || catalogAmountTimer != null) return;
+  const onMap = S.active === 7;
+  const visible = onMap ? mapVisibleProducts : S.active === 11 ? visibleProducts().map(item => item.id) : [];
+  const limit = onMap ? catalogStockConcurrency - 1 : catalogStockConcurrency;
+  const currentSession = session;
+  const now = Date.now();
+  for (const id of visible) {
+    if (catalogAmountsInFlight.size >= limit) break;
+    const cached = catalogAmountCache.get(id);
+    if (catalogAmountsInFlight.has(id) || (cached && cached.until > now)) continue;
+    catalogAmountsInFlight.add(id);
+    void positiveStock(id).then(positions => {
+      if (session === currentSession) rememberProductAmount(id, positions);
+    }).catch(() => {
+      if (session !== currentSession) return;
+      catalogAmountCache.set(id, {total:cached?.total, failed:true, until:Date.now() + 15_000});
+    }).finally(() => {
+      catalogAmountsInFlight.delete(id);
+      if (S.active === 11) syncProductCatalog();
+      if (S.active === 7) mapChoice.refreshLabels();
+      loadVisibleProductAmounts();
+    });
+  }
+}
+
+function requestProductAmounts(wait = 0) {
+  clearTimeout(catalogAmountTimer);
+  catalogAmountTimer = null;
+  if (!wait) {
+    loadVisibleProductAmounts();
+    return;
+  }
+  catalogAmountTimer = setTimeout(() => {
+    catalogAmountTimer = null;
+    loadVisibleProductAmounts();
+  }, wait);
+}
+requestCatalogAmounts = requestProductAmounts;
+
+openCatalog = async function () {
+  const currentSession = session;
+  catalogMessage = catalog ? '' : 'Загружаем каталог…';
+  syncProductCatalog();
+  try {
+    await loadCatalog();
+    if (session !== currentSession) return;
+    catalogMessage = '';
+  } catch {
+    if (session !== currentSession) return;
+    catalogMessage = 'Каталог временно недоступен. Откройте раздел ещё раз.';
+  }
+  syncProductCatalog();
+  requestCatalogAmounts();
+};
+
+async function showCatalogProduct(productId) {
+  const currentSession = session;
+  await loadMapProducts();
+  if (session !== currentSession || S.active !== 11 ||
+      !Array.from(mapProduct.options).some(option => option.value === productId)) return;
   go(7);
-  selectCell(address, true);
+  mapProduct.value = productId;
+  mapProduct.dispatchEvent(new Event('change'));
 }
-toolsCell.addEventListener('change', () => openMapCell(toolsCell.value));
 
-const guarded = new Set(['pick-wh','ord-add','ord-open','order-create','form-new','form-create','live-cell','live-cell-order']);
+const guarded = new Set(['pick-wh','ord-add','ord-open','order-create','catalog-product','live-cell','live-cell-order']);
 world.addEventListener('click', event => {
   const target = event.target.closest('[data-act], [data-nav]');
   if (!target) return;
@@ -1156,8 +1271,7 @@ world.addEventListener('click', event => {
   } else if (action === 'live-cell') {
     consume();
     if (chosenAddress === target.dataset.address) {
-      clearCellSelection();
-      renderMap();
+      dismissMapSelection();
     } else selectCell(target.dataset.address);
   } else if (action === 'cell-product') {
     consume();
@@ -1167,17 +1281,20 @@ world.addEventListener('click', event => {
     selectCell(target.dataset.address, true);
   } else if (action === 'refresh-live') {
     consume();
-    if (S.active === 7) void loadMapProducts(true);
+    if (S.active === 7) {
+      void loadMapProducts(true);
+      for (const id of mapVisibleProducts) catalogAmountCache.delete(id);
+      requestProductAmounts();
+    }
     void refresh();
   } else if (action === 'clear-product') {
     consume();
     mapProduct.value = '';
     mapProduct.dispatchEvent(new Event('change'));
     mapChoice.trigger.focus();
-  } else if (action === 'tools-cell' || action === 'tools-placement') {
+  } else if (action === 'catalog-product') {
     consume();
-    if (action === 'tools-cell') openMapCell(target.dataset.address);
-    else openForm(null, true);
+    void showCatalogProduct(target.dataset.product);
   }
 }, true);
 

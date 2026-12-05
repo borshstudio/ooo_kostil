@@ -18,6 +18,7 @@
 <script>
 /* ================= ИКОНКИ ================= */
 const ICONS={
+  box:'<path d="m3 7 9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10M7.5 5l9 4"/>',
   grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   wh:'<path d="M3 21V9l9-6 9 6v12"/><path d="M7 21v-8h10v8"/><path d="M7 17h10"/>',
   cart:'<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.4a1 1 0 0 0 1 .8h8.8a1 1 0 0 0 1-.8L20 7H6"/>',
@@ -33,7 +34,6 @@ const ICONS={
 const ic=n=>`<svg class="ic" viewBox="0 0 24 24">${ICONS[n]}</svg>`;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=iso=>iso?iso.split('-').reverse().join('.'):'—';
-const money=n=>new Intl.NumberFormat('ru-RU').format(Math.round(n))+' ₽';
 
 /* ================= ДАННЫЕ ================= */
 function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -64,7 +64,7 @@ const useMock=/* MODE */ false;
 const WHD=useMock?buildWH():[{name:'Склад',addr:'',sectors:[],total:0,occupied:0,fill:0}];
 const WH_NAMES=WHD.map(w=>w.name);
 
-function initData(){if(!useMock)return {orders:[],forms:[]};return{
+function initData(){if(!useMock)return {orders:[]};return{
   orders:[
     {id:1046,client:'ООО «Вектор»',product:'Кабели USB-C',qty:300,warehouse:WH_NAMES[1],due:'2026-03-16',comment:'Упаковка по 50 шт.',status:'active'},
     {id:1045,client:'«ГринМаркет»',product:'Бытовая химия',qty:64,warehouse:WH_NAMES[2],due:'2026-03-15',comment:'',status:'active'},
@@ -73,19 +73,13 @@ function initData(){if(!useMock)return {orders:[],forms:[]};return{
     {id:1042,client:'ООО «Альфа Трейд»',product:'Паллеты EUR 800×1200',qty:40,warehouse:WH_NAMES[0],due:'2026-03-12',comment:'Погрузка до 12:00',status:'active'},
     {id:1039,client:'«СтройДом»',product:'Стрейч-плёнка',qty:90,warehouse:WH_NAMES[0],due:'2026-03-05',comment:'',status:'done'},
     {id:1037,client:'«Ромашка»',product:'Картонные коробки',qty:500,warehouse:WH_NAMES[2],due:'2026-03-04',comment:'Клиент отказался',status:'cancel'}
-  ],
-  forms:[
-    {id:'ЗК-0023',product:'Аккумуляторы AA',qty:1000,warehouse:WH_NAMES[2],delivery:'10 дней',price:55,status:'Подтверждена'},
-    {id:'ЗК-0022',product:'Стрейч-плёнка',qty:200,warehouse:WH_NAMES[1],delivery:'5 дней',price:310,status:'Черновик'},
-    {id:'ЗК-0021',product:'Кофе зерновой 1 кг',qty:500,warehouse:WH_NAMES[0],delivery:'7 дней',price:640,status:'Отправлена'}
   ]
 }}
 let D=initData();
-const S={active:1,wh:0,selS:null,selC:null,ordTab:'active',selOrder:null,nextOrder:1047,nextForm:24,user:'Кладовщик'};
+const S={active:1,wh:0,selS:null,selC:null,ordTab:'active',selOrder:null,nextOrder:1047,user:'Кладовщик'};
 
 /* ================= ПОСТРОЕНИЕ ЭКРАНОВ ================= */
-const NAV=[[3,'grid','Дашборд','dashboard'],[useMock?4:7,'wh',useMock?'Склады':'Склад','wh'],[5,'cart',useMock?'Заказы':'Задания','ord'],[6,'doc','Закупка','buy'],
-  ...(!useMock ? [[10,'grid','Инструменты','tools']] : [])];
+const NAV=[[3,'grid','Дашборд','dashboard'],[useMock?4:7,'wh',useMock?'Склады':'Склад','wh'],[5,'cart',useMock?'Заказы':'Задания','ord'],[11,'box','Товары','products']];
 const brandMark = `<svg class="brand-mark" viewBox="175 72 472 377" aria-hidden="true" focusable="false">
   <g class="brand-base">
     <path d="M237 155 L263 115 H334 L292 421 H258 L294 155 Z M185 220 L209 177 H277 L243 421 H209 L236 220 Z"/>
@@ -138,16 +132,30 @@ const TPL={
   <div class="thead"><span>№</span><span>Клиент</span><span>Товар</span><span>Кол.</span><span>Склад</span><span>Срок</span><span>Статус</span></div>
   <div class="scroll" id="ordList" style="flex:1"></div>
   <div class="modal-wrap" id="ordModal"></div>`),
-6:()=>shell('buy',`<div class="head"><div><h2>Формы для закупки</h2><p>Существующие формы закупки товаров</p></div>
-  <button class="btn" data-act="form-new">${ic('plus')}Создать форму</button></div>
-  <div class="scroll" id="formList" style="flex:1"></div>`),
 7:()=>shell('wh',`<div class="head"><div>${useMock ? `<button type="button" class="backlink" data-act="map-back">${ic('back')}Выбор склада</button>` : ''}<h2 id="mapTitle">Склад</h2></div><div class="tabs" id="mapTabs"></div></div>
   <div class="stats" id="mapStats"></div>
   <div class="maphead"><span id="mapSub" role="status"></span><div class="legend" aria-label="Обозначения на карте">
     <span><i class="legend-empty"></i>Свободно</span><span><i class="legend-occupied"></i>Занято</span>
     <span><i class="legend-selected"></i>Выбрана ячейка</span><span><i class="legend-match"></i>Есть товар</span></div></div>
-  <div class="maparea scroll"><div class="map" id="mapArea"></div></div>
-  <div class="cellinfo" id="cellInfo"></div>`),
+  <div class="warehouse-plan">
+    <div class="maparea" id="mapViewport" tabindex="0" aria-label="Интерактивная карта склада">
+      <div class="map" id="mapArea"></div>
+      <svg id="rackScene" xmlns="http://www.w3.org/2000/svg" aria-label="Объёмная модель стеллажей" hidden></svg>
+    </div>
+    <div class="map-layers" role="group" aria-label="Режим карты">
+      <button type="button" class="btn ghost" data-map-layer="2d" aria-pressed="true">2D</button>
+      <button type="button" class="btn ghost" data-map-layer="3d" aria-pressed="false">3D</button>
+      <button type="button" class="btn ghost" data-map-layer="heat" aria-pressed="false">Тепловая карта</button>
+      <button type="button" class="btn ghost" data-map-layer="rotate" aria-pressed="false" title="Перетаскивайте мышью влево или вправо, чтобы вращать склад" hidden>↻ Вращение</button>
+    </div>
+    <div id="mapHeatLegend" class="map-heat-legend" role="status" hidden></div>
+    <div class="map-controls" role="group" aria-label="Масштаб карты">
+      <button type="button" class="btn ghost" data-map-control="out" aria-label="Уменьшить">−</button>
+      <button type="button" class="btn ghost" data-map-control="fit" title="Показать весь склад">100%</button>
+      <button type="button" class="btn ghost" data-map-control="in" aria-label="Увеличить">+</button>
+    </div>
+    <aside class="cellinfo" id="cellInfo" aria-label="Информация о ячейке" hidden></aside>
+  </div>`),
 8:()=>shell('ord',`<div class="head"><div><button type="button" class="backlink" data-act="ord-back">${ic('back')}К заказам</button><h2>Новый заказ</h2></div></div>
   <div class="formcard"><div class="grid2">
     <div><label class="fl">Клиент</label><input class="inp" id="no-client" placeholder="Название компании"></div>
@@ -157,28 +165,17 @@ const TPL={
     <div class="full"><label class="fl">Срок выполнения</label><input class="inp" id="no-due" type="date"></div>
     <div class="full"><label class="fl">Комментарий</label><textarea class="inp" id="no-comment" placeholder="Дополнительная информация"></textarea></div>
   </div><div class="formactions"><button class="btn" data-act="order-create">Создать заказ</button><button class="btn ghost" data-act="ord-back">Отмена</button></div></div>`),
-...(useMock ? {} : {10:()=>shell('tools',`<div class="head"><div><h2>Инструменты оператора</h2><p id="tools-status" role="status"></p></div>
-  <button class="btn ghost" data-act="refresh-live">Обновить</button></div>
-  <div class="scroll"><div class="tools-grid">
-    <article class="pcard"><h3>Найти ячейку</h3><p>Введите адрес, чтобы открыть ячейку на карте.</p>
-      <select id="tools-cell" aria-label="Адрес ячейки"></select>
-      <div class="tools-subhead"><h4>Пустые ячейки</h4><b id="tools-empty-count"></b></div>
-      <div id="tools-empty" class="tools-list scroll"></div>
-    </article>
-    <div class="tools-side"><article class="pcard"><h3>Подбор размещения</h3><p>Подберите адрес для партии по остаткам и открытым заданиям.</p>
-      <button class="btn" type="button" data-act="tools-placement">Открыть форму размещения</button>
-    </article></div>
-  </div></div>`)}),
-9:()=>shell('buy',`<div class="head"><div><button type="button" class="backlink" data-act="form-back">${ic('back')}К формам</button><h2>Шаблон закупки</h2></div></div>
-  <div class="formcard"><div class="grid2">
-    <div class="full"><label class="fl">Товар</label><input class="inp" id="nf-product" placeholder="Наименование товара"></div>
-    <div><label class="fl">Количество</label><input class="inp" id="nf-qty" type="number" min="1" placeholder="0"></div>
-    <div><label class="fl">Склад</label><select class="inp" id="nf-wh">${whOpts()}</select></div>
-    <div><label class="fl">Сроки доставки</label><input class="inp" id="nf-delivery" placeholder="например, 7 дней"></div>
-    <div><label class="fl">Цена за единицу, ₽</label><input class="inp" id="nf-price" type="number" min="0" placeholder="0"></div>
-  </div>
-  <div class="total"><span>Итоговая сумма</span><b id="nf-total">0 ₽</b></div>
-  <div class="formactions"><button class="btn" data-act="form-create">Создать форму</button></div></div>`)
+11:()=>shell('products',`<div class="head"><div><h2>Товары</h2></div></div>
+  <div class="product-catalog">
+    <label class="fl" for="catalog-query">Найти товар</label>
+    <input class="inp" type="search" id="catalog-query" placeholder="Название или артикул">
+    <p id="catalog-status" class="mut" role="status"></p>
+    <div class="catalog-heading"><span>Товар</span><span>Остаток</span></div>
+    <div class="catalog-results scroll">
+      <ul class="catalog-list" id="catalog-list"></ul>
+      <button class="btn ghost catalog-more" id="catalog-more" type="button" hidden>Показать ещё</button>
+    </div>
+  </div>`)
 };
 
 /* ================= НАВИГАЦИЯ ================= */
@@ -196,7 +193,7 @@ const body = id => document.querySelector('#frame' + id + ' .frame-body');
 
 function go(id) {
   if (id === 3) renderDashboard();
-  if (id === 10) renderTools();
+  if (id === 11) void openCatalog();
   document.getElementById('frame' + S.active).classList.remove('active');
   S.active = id;
   document.getElementById('frame' + id).classList.add('active');
@@ -247,8 +244,8 @@ function renderMap(){
       <div class="sec-title"><span>${s.title}</span><span>${s.code}</span></div>
       <div class="cells" style="grid-template-columns:repeat(${s.cols},1fr)">${s.cells.map((c,ci)=>`<div class="cell ${c.qty===0?'e':''}" data-act="cell" data-s="${si}" data-c="${ci}">${c.code}${c.qty?`<span class="bar" style="width:${Math.round(c.qty/c.cap*100)}%"></span>`:''}</div>`).join('')}</div>
       <div class="sec-foot"><span>Сектор ${s.code}</span><span>${q} / ${cap} шт</span></div></div>`}).join('');
-  S.selS=null;S.selC=null;
-  document.getElementById('cellInfo').innerHTML='<span class="mut">Выберите сектор или ячейку на карте склада</span>';
+  clearMockMapSelection();
+  mapView.reset();
 }
 function pick(si,ci){
   const w=WHD[S.wh],s=w.sectors[si];
@@ -257,16 +254,234 @@ function pick(si,ci){
   area.querySelectorAll('.sel').forEach(n=>n.classList.remove('sel'));
   const sec=area.querySelector(`.sector[data-s="${si}"]`);sec.classList.add('sel');
   const info=document.getElementById('cellInfo');
-  if(ci==null){
-    const q=s.cells.reduce((a,c)=>a+c.qty,0),cap=s.cells.reduce((a,c)=>a+c.cap,0);
-    info.innerHTML=`<span class="code">${s.code}</span><span><b>Сектор «${s.title}»</b> · ${s.cells.length} ячеек · занято ${s.cells.filter(c=>c.qty).length}</span><div class="pb"><div class="pbar"><i style="width:${Math.round(q/cap*100)}%"></i></div></div>`;
-  }else{
-    const c=s.cells[ci];
-    sec.querySelector(`.cell[data-c="${ci}"]`).classList.add('sel');
-    const pct=Math.round(c.qty/c.cap*100);
-    info.innerHTML=`<span class="code">${c.code}</span><span>${c.qty?`<b>${c.item}</b> · ${c.qty} / ${c.cap} шт`:'<b>Ячейка свободна</b> · вместимость '+c.cap+' шт'} · сектор «${s.title}»</span><div class="pb"><div class="pbar"><i style="width:${pct}%"></i></div></div>`;
+  if (ci == null) {
+    info.hidden = true;
+    return;
   }
+  const c=s.cells[ci];
+  sec.querySelector(`.cell[data-c="${ci}"]`).classList.add('sel');
+  info.hidden = false;
+  info.innerHTML=`${cellPanelHeader(c.code)}<span>${c.qty ? `<b>${esc(c.item)}</b> · ${c.qty} / ${c.cap} шт.` : 'Ячейка свободна'} · сектор «${esc(s.title)}»</span>
+    <button class="btn" type="button" data-act="mock-cell-order">${ic('plus')} Создать задание</button>`;
+  mapView.rendered();
 }
+
+function cellPanelHeader(address) {
+  return `<div class="cell-panel-head"><strong>Ячейка <span class="code">${esc(address)}</span></strong>
+    <button type="button" class="btn ghost cell-panel-close" data-act="close-map-cell" aria-label="Закрыть ячейку">${ic('x')}</button></div>`;
+}
+
+function clearMockMapSelection() {
+  S.selS = S.selC = null;
+  mapArea().querySelectorAll('.sel').forEach(element => element.classList.remove('sel'));
+  document.getElementById('cellInfo').hidden = true;
+  mapView.rendered();
+}
+
+let dismissMapSelection = clearMockMapSelection;
+let mapHeatToggled = () => {
+  const legend = document.getElementById('mapHeatLegend');
+  legend.textContent = 'Отборы за 7 дней · в демоданных нет журнала отборов.';
+};
+const mapView = (() => {
+  const viewport = document.getElementById('mapViewport');
+  const stage = mapArea();
+  const scene = document.getElementById('rackScene');
+  const fitButton = document.querySelector('[data-map-control=fit]');
+  const rotateButton = document.querySelector('[data-map-layer=rotate]');
+  let x = 0, y = 0, scale = 1, fitted = false, drag = null, suppressClick = false;
+  let is3d = false, heat = false, orbit = false, azimuth = 22;
+  let sceneSource = null, sceneAngle = null, orbitFrame = null, targetAzimuth = azimuth;
+
+  function setOrbit(enabled) {
+    orbit = enabled;
+    rotateButton.setAttribute('aria-pressed', String(orbit));
+    viewport.classList.toggle('orbit-mode', orbit);
+  }
+  function refreshScene() {
+    if (!is3d) return;
+    const source = stage.innerHTML;
+    if (sceneSource === source && sceneAngle === azimuth) return;
+    sceneSource = source;
+    sceneAngle = azimuth;
+    const focusKey = scene.contains(document.activeElement) ? document.activeElement.dataset.focusKey : null;
+    renderRackScene(scene, stage, azimuth);
+    if (focusKey) Array.from(scene.querySelectorAll('[data-focus-key]'))
+      .find(node => node.dataset.focusKey === focusKey)?.focus({preventScroll:true});
+  }
+  const minScale = .2, maxScale = 3;
+  const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+  function paint() {
+    (is3d ? scene : stage).style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+    fitButton.textContent = Math.round(scale * 100) + '%';
+    fitButton.setAttribute('aria-label', fitButton.textContent + ' · Показать весь склад');
+  }
+  function fit() {
+    if (!viewport.clientWidth || !viewport.clientHeight || !stage.querySelector('.sector')) return;
+    refreshScene();
+    const width = is3d ? Number(scene.getAttribute('width')) : stage.offsetWidth;
+    const height = is3d ? Number(scene.getAttribute('height')) : stage.offsetHeight;
+    scale = clamp(Math.min(1, (viewport.clientWidth - 48) / width,
+      (viewport.clientHeight - 108) / height), minScale, maxScale);
+    x = (viewport.clientWidth - width * scale) / 2;
+    y = (viewport.clientHeight - height * scale) / 2;
+    fitted = true;
+    paint();
+  }
+  function turnTo(angle) {
+    targetAzimuth = (angle % 360 + 360) % 360;
+    if (orbitFrame != null) return;
+    orbitFrame = requestAnimationFrame(() => {
+      orbitFrame = null;
+      if (!is3d) return;
+      const previousWidth = Number(scene.getAttribute('width'));
+      const previousHeight = Number(scene.getAttribute('height'));
+      azimuth = targetAzimuth;
+      refreshScene();
+      x += (previousWidth - Number(scene.getAttribute('width'))) * scale / 2;
+      y += (previousHeight - Number(scene.getAttribute('height'))) * scale / 2;
+      paint();
+    });
+  }
+  function zoom(factor, clientX, clientY) {
+    const bounds = viewport.getBoundingClientRect();
+    const px = clientX == null ? viewport.clientWidth / 2 : clientX - bounds.left;
+    const py = clientY == null ? viewport.clientHeight / 2 : clientY - bounds.top;
+    const next = clamp(scale * factor, minScale, maxScale);
+    x = px - (px - x) * next / scale;
+    y = py - (py - y) * next / scale;
+    scale = next;
+    paint();
+  }
+  function wheel(delta, clientX, clientY) {
+    zoom(Math.exp(-clamp(delta, -300, 300) / 480), clientX, clientY);
+  }
+  viewport.addEventListener('wheel', event => {
+    // WebView2 also delivers an untargeted wheel. The bridge handles it once.
+    if (!event.clientX && !event.clientY) { event.preventDefault(); return; }
+    event.preventDefault();
+    wheel(event.deltaY * (event.deltaMode === 1 ? 16 : 1), event.clientX, event.clientY);
+  }, {passive:false});
+  viewport.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || (event.button !== 0 && event.button !== 1)) return;
+    suppressClick = false;
+    drag = {id:event.pointerId, startX:event.clientX, startY:event.clientY, x, y, azimuth:targetAzimuth, orbit, moved:false};
+  });
+  document.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId) return;
+    const dx = event.clientX - drag.startX, dy = event.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      viewport.setPointerCapture(event.pointerId);
+      viewport.classList.add('dragging');
+    }
+    if (drag.orbit) {
+      turnTo(drag.azimuth + dx * .45);
+    } else {
+      x = drag.x + dx;
+      y = drag.y + dy;
+      paint();
+    }
+  });
+  function stopDrag(event) {
+    if (drag?.id !== event.pointerId) return;
+    suppressClick = drag.moved && event.type === 'pointerup';
+    drag = null;
+    viewport.classList.remove('dragging');
+  }
+  document.addEventListener('pointerup', stopDrag);
+  document.addEventListener('pointercancel', stopDrag);
+  viewport.addEventListener('lostpointercapture', stopDrag);
+  document.querySelector('.map-controls').addEventListener('click', event => {
+    const control = event.target.closest('[data-map-control]')?.dataset.mapControl;
+    if (control === 'fit') fit();
+    if (control === 'in') zoom(1.25);
+    if (control === 'out') zoom(1 / 1.25);
+  });
+  document.querySelector('.map-layers').addEventListener('click', event => {
+    const layer = event.target.closest('[data-map-layer]')?.dataset.mapLayer;
+    if (!layer) return;
+    if (layer === 'heat') {
+      heat = !heat;
+      document.querySelector('[data-map-layer=heat]').setAttribute('aria-pressed', String(heat));
+      document.getElementById('mapHeatLegend').hidden = !heat;
+      stage.classList.toggle('heat-on', heat);
+      scene.classList.toggle('heat-on', heat);
+      mapHeatToggled(heat);
+      return;
+    }
+    if (layer === 'rotate') {
+      setOrbit(!orbit);
+      return;
+    }
+    is3d = layer === '3d';
+    document.querySelector('[data-map-layer="2d"]').setAttribute('aria-pressed', String(!is3d));
+    document.querySelector('[data-map-layer="3d"]').setAttribute('aria-pressed', String(is3d));
+    rotateButton.hidden = !is3d;
+    if (!is3d) setOrbit(false);
+    stage.hidden = is3d;
+    scene.toggleAttribute('hidden', !is3d);
+    if (!is3d) {
+      scene.replaceChildren();
+      sceneSource = null;
+    }
+    fit();
+    paint();
+  });
+  viewport.addEventListener('keydown', event => {
+    if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('.rack-bay')) {
+      event.preventDefault();
+      event.target.dispatchEvent(new MouseEvent('click', {bubbles:true}));
+      return;
+    }
+    if (event.key === '+' || event.key === '=') zoom(1.25);
+    else if (event.key === '-') zoom(1 / 1.25);
+    else if (event.key === '0') fit();
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      const direction = event.key === 'ArrowLeft' ? -1 : 1;
+      if (orbit) turnTo(targetAzimuth + direction * 8);
+      else { x -= direction * 40; paint(); }
+    }
+    else if (event.key === 'ArrowUp') { y += 40; paint(); }
+    else if (event.key === 'ArrowDown') { y -= 40; paint(); }
+    else return;
+    event.preventDefault();
+  });
+  document.addEventListener('click', event => {
+    if (suppressClick && event.detail > 0 && viewport.contains(event.target)) {
+      suppressClick = false;
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (S.active !== 7 || event.target.closest('#cellInfo, .cell, [data-act=stock-cell]')) return;
+    dismissMapSelection();
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (S.active === 7 && event.key === 'Escape') dismissMapSelection();
+  });
+  new ResizeObserver(() => { if (!fitted) fit(); }).observe(viewport);
+  return {
+    wheel,
+    get heat() { return heat; },
+    rendered() { refreshScene(); if (!fitted) fit(); },
+    reset() { fitted = false; fit(); },
+    reveal(tile) {
+      if (!tile) return;
+      if (is3d) tile = Array.from(scene.querySelectorAll('[data-address]'))
+        .find(node => node.dataset.address === tile.dataset.address);
+      if (!tile) return;
+      const rect = viewport.getBoundingClientRect();
+      const bounds = tile.getBoundingClientRect();
+      const panel = document.getElementById('cellInfo');
+      const usableWidth = panel.hidden ? rect.width : Math.max(100, panel.getBoundingClientRect().left - rect.left);
+      x += rect.left + usableWidth / 2 - (bounds.left + bounds.width / 2);
+      y += rect.top + rect.height / 2 - (bounds.top + bounds.height / 2);
+      paint();
+    },
+  };
+})();
+
 
 /* ================= ЛОГИКА: ЗАКАЗЫ ================= */
 const ST={active:['act','В работе'],done:['done','Выполнен'],cancel:['cancel','Отменён']};
@@ -325,29 +540,64 @@ function createOrder(){
 
 /* ================= ЛОГИКА: ЗАКУПКА ================= */
 const FST={'Черновик':'neutral','Отправлена':'act','Подтверждена':'done','Создана':'neutral'};
-function renderForms(){
-  document.getElementById('formList').innerHTML=`<div class="pgrid">${D.forms.map(f=>`<div class="pcard">
-    <div class="top"><span>${f.id}</span><i class="badge ${FST[f.status]||'neutral'}">${f.status}</i></div>
-    <h4>${esc(f.product)}</h4>
-    <div class="pmeta"><div><small>Количество</small>${f.qty} шт</div><div><small>Склад</small>${esc(f.warehouse)}</div>
-    <div><small>Сроки доставки</small>${esc(f.delivery||'—')}</div><div><small>Цена за ед.</small>${money(f.price)}</div></div>
-    <div class="sum"><span>Итого</span><b>${money(f.qty*f.price)}</b></div></div>`).join('')}</div>`;
+let catalogRows = [];
+let catalogMessage = '';
+let catalogCanOpenMap = false;
+const catalogPageSize = 12;
+let catalogLimit = catalogPageSize;
+let requestCatalogAmounts = () => {};
+
+function matchingProducts() {
+  const query = normalizeChoice(document.getElementById('catalog-query').value);
+  return catalogRows.filter(item => normalizeChoice(item.name).includes(query));
 }
-function calcTotal(){
-  const q=parseFloat(document.getElementById('nf-qty').value)||0,p=parseFloat(document.getElementById('nf-price').value)||0;
-  document.getElementById('nf-total').textContent=money(q*p);
+function visibleProducts() {
+  return matchingProducts().slice(0, catalogLimit);
 }
-['nf-qty','nf-price'].forEach(id=>document.getElementById(id).addEventListener('input',calcTotal));
-function createForm(){
-  const g=id=>document.getElementById(id);let bad=false;
-  ['nf-product','nf-qty'].forEach(id=>{const v=g(id).value.trim();const b=!v||(id==='nf-qty'&&!(parseInt(v,10)>0));g(id).classList.toggle('bad',b);if(b)bad=true});
-  if(bad){toast('Укажите товар и количество',true);return}
-  const f={id:'ЗК-00'+(S.nextForm++),product:g('nf-product').value.trim(),qty:parseInt(g('nf-qty').value,10),warehouse:g('nf-wh').value,
-    delivery:g('nf-delivery').value.trim(),price:parseFloat(g('nf-price').value)||0,status:'Создана'};
-  D.forms.unshift(f);renderForms();
-  ['nf-product','nf-qty','nf-delivery','nf-price'].forEach(id=>g(id).value='');calcTotal();
-  go(6);toast(`Форма ${f.id} создана`);
+
+function renderProductCatalog() {
+  const matches = matchingProducts();
+  const items = matches.slice(0, catalogLimit);
+  document.getElementById('catalog-status').textContent = catalogMessage ||
+    `Показано ${items.length} из ${matches.length}`;
+  document.getElementById('catalog-more').hidden = items.length >= matches.length;
+  const list = document.getElementById('catalog-list');
+  const markup = items.map(item => {
+    const content = `<span>${esc(item.name)}</span><strong>${esc(item.amount)}</strong>`;
+    return catalogCanOpenMap
+      ? `<li><button type="button" data-act="catalog-product" data-product="${esc(item.id)}" data-focus-key="catalog:${esc(item.id)}">${content}</button></li>`
+      : `<li><div>${content}</div></li>`;
+  }).join('') || '<li class="empty">Товары не найдены.</li>';
+  if (typeof renderControls === 'function') renderControls(list, markup);
+  else list.innerHTML = markup;
 }
+
+let openCatalog = function () {
+  const totals = new Map();
+  for (const sector of WHD[S.wh].sectors) {
+    for (const cell of sector.cells) {
+      if (cell.qty > 0) totals.set(cell.item, (totals.get(cell.item) ?? 0) + cell.qty);
+    }
+  }
+  catalogRows = Array.from(totals, ([name, quantity]) => ({name, amount:formatCount(quantity) + ' шт.'}))
+    .sort((a,b) => a.name.localeCompare(b.name, 'ru'));
+  renderProductCatalog();
+};
+document.getElementById('catalog-query').addEventListener('input', () => {
+  catalogLimit = catalogPageSize;
+  document.querySelector('.catalog-results').scrollTop = 0;
+  renderProductCatalog();
+  requestCatalogAmounts(250);
+});
+document.getElementById('catalog-more').addEventListener('click', () => {
+  const firstNewRow = catalogLimit;
+  catalogLimit += catalogPageSize;
+  renderProductCatalog();
+  const next = document.getElementById('catalog-list').children[firstNewRow];
+  (next?.querySelector('button') ?? next)?.scrollIntoView({block:'nearest'});
+  next?.querySelector('button')?.focus({preventScroll:true});
+  requestCatalogAmounts();
+});
 
 /* ================= ОБРАБОТЧИК КЛИКОВ ================= */
 world.addEventListener('click',e=>{
@@ -363,6 +613,16 @@ world.addEventListener('click',e=>{
     case 'map-tab':S.wh=+a.dataset.i;renderMap();break;
     case 'sector':pick(+a.dataset.s,null);break;
     case 'cell':pick(+a.dataset.s,+a.dataset.c);break;
+    case 'close-map-cell':dismissMapSelection();document.getElementById('mapViewport').focus();break;
+    case 'mock-cell-order':{
+      const cell=WHD[S.wh].sectors[S.selS]?.cells[S.selC];
+      if (!cell) break;
+      document.getElementById('no-wh').value=WHD[S.wh].name;
+      document.getElementById('no-product').value=cell.qty ? cell.item : '';
+      clearMockMapSelection();
+      go(8);
+      break;
+    }
     case 'ord-tab':S.ordTab=a.dataset.v;renderOrders();break;
     case 'ord-add':go(8);break;
     case 'refresh-live':renderDashboard();break;
@@ -374,18 +634,17 @@ world.addEventListener('click',e=>{
     case 'om-cancel':{const o=readOrderEdits();if(o){o.status='cancel';renderOrders();closeOrder();toast(`Заказ №${o.id} отменён`,true)}break}
     case 'om-reopen':{const o=readOrderEdits();if(o){o.status='active';S.ordTab='active';renderOrders();closeOrder();toast(`Заказ №${o.id} возвращён в активные`)}break}
     case 'order-create':createOrder();break;
-    case 'form-new':go(9);break;
-    case 'form-back':go(6);break;
-    case 'form-create':createForm();break;
+
   }
 });
 document.addEventListener('input',e=>{if(e.target.classList&&e.target.classList.contains('bad'))e.target.classList.remove('bad')});
 
+/* RACK_SCENE */
 /* CHOICES */
 /* DASHBOARD_ADAPTER */
 /* LIVE_ADAPTER */
 /* ================= СТАРТ ================= */
-renderOrders();renderForms();renderMap();calcTotal();
+renderOrders();renderMap();
 go(1);
 </script>
 </body>

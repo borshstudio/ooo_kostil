@@ -26,6 +26,7 @@ flutter:
     - assets/prototype/dashboard.js
     - assets/prototype/live.js
     - assets/prototype/choices.js
+    - assets/prototype/rack_scene.js
     - packages/ui_kit/warehouse.css
     - assets/fonts/Inter.ttf
     - assets/fonts/OFL.txt
