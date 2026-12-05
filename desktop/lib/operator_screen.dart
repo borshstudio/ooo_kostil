@@ -474,19 +474,12 @@ class _OperatorScreenState extends State<OperatorScreen> {
         ),
         if (MediaQuery.sizeOf(context).width >= 630)
           _ConnectionBadge(
-            label: widget.isDemo
-                ? 'Деморежим'
-                : _overviewError != null
+            label: _overviewError != null
                 ? 'Связь недоступна'
                 : _lastUpdate == null
                 ? 'Подключение'
                 : '1С на связи',
-            color: widget.isDemo || _overviewError != null ? amber : teal,
-          )
-        else if (widget.isDemo)
-          const Tooltip(
-            message: 'Деморежим',
-            child: Icon(Icons.science_outlined, color: amber, size: 18),
+            color: _overviewError != null ? amber : teal,
           ),
         const SizedBox(width: 8),
         IconButton(

@@ -10,10 +10,10 @@ Flutter-приложение для Windows. Цель macOS использует
 
 ```sh
 flutter pub get
-flutter run -d macos --dart-define=WAREHOUSE_DEMO=true
+flutter run -d macos --dart-define=USE_MOCK=true
 ```
 
-В деморежиме доступны 24 тестовые ячейки, каталог, список заданий, карта, сводка и журнал. Демо хранит задания, остатки и операции в памяти до перезапуска. Оно специально включается параметром `WAREHOUSE_DEMO=true`.
+В деморежиме доступны 24 тестовые ячейки, каталог, список заданий, карта, сводка и журнал. Демо хранит задания, остатки и операции в памяти до перезапуска. Оно специально включается параметром `USE_MOCK=true`.
 
 ### Контрольный прогон без 1С
 
@@ -60,27 +60,21 @@ flutter run -d macos --dart-define=WAREHOUSE_DEMO=true
 
 Запустите приложение без деморежима и введите в окне «Подключение к 1С» базовый URL HTTP-сервиса с окончанием `/hs/wms`, логин и пароль пользователя с ролью «ОператорСклада». Приложение проверяет доступ через `GET /cells`. Учётные данные хранятся в памяти только до отключения или закрытия приложения.
 
-Для рабочего стенда нужен HTTPS. При локальной проверке на том же компьютере допускается HTTP на loopback. Адрес можно заранее подставить в форму через `WAREHOUSE_API_URL`:
+Для рабочего стенда нужен HTTPS. При локальной проверке на том же компьютере допускается HTTP на loopback. Адрес можно заранее подставить в форму через `BASE_URL`:
 
 ```sh
-flutter run -d macos --dart-define=WAREHOUSE_API_URL=https://warehouse.example/warehouse/hs/wms
+flutter run -d macos --dart-define=BASE_URL=https://warehouse.example/warehouse/hs/wms
 ```
 
 На Windows запустите `flutter run -d windows` с тем же параметром. Для сборки нужны Flutter и Visual Studio с компонентом Desktop development with C++.
 
 ```powershell
-flutter build windows --release --dart-define=WAREHOUSE_API_URL=https://warehouse.example/warehouse/hs/wms
+flutter build windows --release --dart-define=BASE_URL=https://warehouse.example/warehouse/hs/wms
 ```
 
 Передавайте весь каталог `build/windows/x64/runner/Release/` и запускайте из него `smart_warehouse_desktop.exe`. Если сборка выполнена для другой архитектуры, используйте её каталог вместо `x64`.
 
-Адрес можно ввести в приложении или предварительно подставить в PowerShell при запуске той же сборки из каталога `Release`:
-
-```powershell
-$env:WAREHOUSE_API_URL = 'https://warehouse.example/warehouse/hs/wms'
-$env:WAREHOUSE_DEMO = 'false'
-.\smart_warehouse_desktop.exe
-```
+Адрес можно ввести в приложении при запуске готовой сборки.
 
 Карта, задания и журнал обновляются каждые пять секунд, вручную и после создания задания. Если результат создания неизвестен, кнопка «Проверить задания» открывает список и обновляет его. Перед повторной выдачей проверьте, появилось ли там задание.
 

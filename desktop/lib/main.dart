@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import 'operator_screen.dart';
@@ -8,18 +6,13 @@ import 'warehouse_connection.dart';
 import 'warehouse_theme.dart';
 
 void main() {
-  const buildDemo = bool.fromEnvironment('WAREHOUSE_DEMO');
-  const buildUrl = String.fromEnvironment('WAREHOUSE_API_URL');
-  final environment = Platform.environment;
-  final runtimeDemo = environment['WAREHOUSE_DEMO'];
-  final demo = runtimeDemo == null
-      ? buildDemo
-      : runtimeDemo.trim().toLowerCase() == 'true';
+  const demo = bool.fromEnvironment('USE_MOCK');
+  const buildUrl = String.fromEnvironment('BASE_URL');
   runApp(
     WarehouseApp(
       api: demo ? DemoWarehouseApi() : null,
       isDemo: demo,
-      initialUrl: environment['WAREHOUSE_API_URL'] ?? buildUrl,
+      initialUrl: buildUrl,
     ),
   );
 }
@@ -42,6 +35,29 @@ class WarehouseApp extends StatelessWidget {
       title: 'УмныйСклад',
       debugShowCheckedModeBanner: false,
       theme: warehouseTheme(),
+      builder: (context, child) {
+        if (!isDemo) return child!;
+        final colors = Theme.of(context).colorScheme;
+        return Column(
+          children: [
+            Material(
+              color: colors.error,
+              child: Semantics(
+                liveRegion: true,
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Text(
+                    'Тестовые данные, не 1С',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: colors.onError),
+                  ),
+                ),
+              ),
+            ),
+            Expanded(child: child!),
+          ],
+        );
+      },
       home: api != null
           ? OperatorScreen(api: api!, isDemo: isDemo)
           : WarehouseConnection(initialUrl: initialUrl),
