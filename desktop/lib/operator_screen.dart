@@ -32,6 +32,7 @@ class OperatorScreen extends StatefulWidget {
 class _OperatorScreenState extends State<OperatorScreen>
     with WidgetsBindingObserver {
   final _query = TextEditingController();
+  final _cellDetailsAnchor = GlobalKey();
   final _searchFocus = FocusNode();
   final _taskSearch = TextEditingController();
   Timer? _poll;
@@ -286,6 +287,17 @@ class _OperatorScreenState extends State<OperatorScreen>
       _cellError = null;
     });
     if (_items == null) unawaited(_loadCell(address));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final details = _cellDetailsAnchor.currentContext;
+      if (mounted && _address == address && details != null) {
+        unawaited(
+          Scrollable.ensureVisible(
+            details,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          ),
+        );
+      }
+    });
   }
 
   void _clearCell() {
@@ -570,7 +582,7 @@ class _OperatorScreenState extends State<OperatorScreen>
             _section.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
           ),
         ),
         if (MediaQuery.sizeOf(context).width >= 630)
@@ -631,31 +643,13 @@ class _OperatorScreenState extends State<OperatorScreen>
       const SizedBox(height: 14),
       _searchPanel(),
       const SizedBox(height: 14),
-      LayoutBuilder(
-        builder: (context, constraints) {
-          final address = _address;
-          final details = address == null
-              ? const _Panel(child: Text('Выберите ячейку на карте'))
-              : _cellPanel(context, address);
-          if (constraints.maxWidth < 850) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _mapPanel(),
-                const SizedBox(height: AppSpace.l),
-                details,
-              ],
-            );
-          }
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _mapPanel()),
-              const SizedBox(width: AppSpace.l),
-              SizedBox(width: 300, child: details),
-            ],
-          );
-        },
+      _mapPanel(),
+      const SizedBox(height: AppSpace.m),
+      KeyedSubtree(
+        key: _cellDetailsAnchor,
+        child: _address == null
+            ? const _Panel(child: Text('Выберите ячейку на карте'))
+            : _cellPanel(context, _address!),
       ),
     ],
   );
@@ -1367,9 +1361,9 @@ class _Navigation extends StatelessWidget {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 1280;
     return Container(
-      width: wide ? 220 : 64,
+      width: wide ? OperatorStyle.sidebarWidth : 64,
       decoration: BoxDecoration(
-        color: context.colors.surface,
+        color: OperatorStyle.sidebar(context),
         border: Border(right: BorderSide(color: context.colors.border)),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 16),
@@ -1405,8 +1399,8 @@ class _Navigation extends StatelessWidget {
                       'УмныйСклад',
                       style: TextStyle(
                         color: context.colors.text,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 20,
                       ),
                     ),
                   ),

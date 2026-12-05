@@ -473,11 +473,11 @@ class _TaskDialogState extends State<TaskDialog> {
                   leading: BackButton(onPressed: _sending ? () {} : null),
                 ),
                 body: Align(
-                  alignment: Alignment.topCenter,
+                  alignment: Alignment.topLeft,
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(AppSpace.xl),
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 620),
+                      constraints: const BoxConstraints(maxWidth: 700),
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: context.colors.surface,

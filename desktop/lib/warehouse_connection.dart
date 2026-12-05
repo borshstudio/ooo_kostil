@@ -99,45 +99,57 @@ class _ShiftStartState extends State<_ShiftStart> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('УмныйСклад'),
-      actions: const [ThemeToggle()],
-    ),
-    body: Center(
+    body: _AuthCanvas(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(AppSpace.xl),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+          constraints: const BoxConstraints(maxWidth: 480),
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: context.colors.surface,
               border: Border.all(color: context.colors.border),
-              borderRadius: BorderRadius.circular(AppRadius.dialog),
+              borderRadius: BorderRadius.circular(OperatorStyle.cardRadius),
             ),
             child: Padding(
-              padding: const EdgeInsets.all(AppSpace.xxl),
+              padding: const EdgeInsets.symmetric(horizontal: 34, vertical: 36),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(
-                    Icons.schedule_rounded,
-                    color: context.colors.primaryStrong,
-                    size: 32,
+                  Center(
+                    child: Container(
+                      width: OperatorStyle.logoSize,
+                      height: OperatorStyle.logoSize,
+                      decoration: BoxDecoration(
+                        color: context.colors.primary.withValues(alpha: .14),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.schedule_rounded,
+                        color: context.colors.primaryStrong,
+                        size: 30,
+                      ),
+                    ),
                   ),
                   const SizedBox(height: AppSpace.l),
                   Text(
-                    'Начало смены',
+                    'Подтвердите начало смены',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   const SizedBox(height: AppSpace.s),
-                  Text(widget.operatorName, textAlign: TextAlign.center),
+                  Text(
+                    'Сотрудник: ${widget.operatorName}',
+                    textAlign: TextAlign.center,
+                  ),
                   const SizedBox(height: AppSpace.xl),
                   Text(
                     '${_pad(_time.hour)}:${_pad(_time.minute)}',
                     textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.displaySmall,
+                    style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                      fontSize: 54,
+                      letterSpacing: -1.08,
+                    ),
                   ),
                   Text(
                     '${_pad(_time.day)}.${_pad(_time.month)}.${_time.year}',
@@ -219,17 +231,17 @@ class _ConnectFormState extends State<_ConnectForm> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: Center(
+    body: _AuthCanvas(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 450),
+          constraints: const BoxConstraints(maxWidth: 400),
           child: Container(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(28),
             decoration: BoxDecoration(
               color: context.colors.surface,
               border: Border.all(color: context.colors.border),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(OperatorStyle.cardRadius),
             ),
             child: Form(
               key: _form,
@@ -301,9 +313,7 @@ class _ConnectFormState extends State<_ConnectForm> {
                   const SizedBox(height: 20),
                   FilledButton(
                     onPressed: _pending == null ? _connect : null,
-                    child: Text(
-                      _pending == null ? 'Подключиться' : 'Подключаемся…',
-                    ),
+                    child: Text(_pending == null ? 'Войти' : 'Подключаемся…'),
                   ),
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
@@ -318,5 +328,26 @@ class _ConnectFormState extends State<_ConnectForm> {
         ),
       ),
     ),
+  );
+}
+
+class _AuthCanvas extends StatelessWidget {
+  const _AuthCanvas({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      gradient: RadialGradient(
+        center: const Alignment(0, 1.5),
+        radius: 1.1,
+        colors: [
+          context.colors.primary.withValues(alpha: .6),
+          context.colors.bg,
+        ],
+        stops: const [0, .7],
+      ),
+    ),
+    child: Center(child: child),
   );
 }

@@ -97,19 +97,19 @@ class AppColors extends ThemeExtension<AppColors> {
   );
 
   static const dark = AppColors(
-    primary: aquaSplash,
-    onPrimary: Color(0xFF0B2E2D),
-    primaryHover: Color(0xFF9AE0DC),
-    primaryPressed: Color(0xFFB3E9E6),
-    primaryStrong: Color(0xFF7DD3CF),
-    primaryContainer: Color(0xFF123938),
-    bg: Color(0xFF10131B),
-    surface: Color(0xFF191E29),
-    surfaceAlt: Color(0xFF222938),
-    border: Color(0xFF323B4C),
-    borderStrong: Color(0xFF63728B),
-    text: Color(0xFFEFF3FA),
-    textSecondary: Color(0xFFABB6C9),
+    primary: Color(0xFFFF4D24),
+    onPrimary: Color(0xFFFFFFFF),
+    primaryHover: Color(0xFFFF6038),
+    primaryPressed: Color(0xFFE0380F),
+    primaryStrong: Color(0xFFFF7A52),
+    primaryContainer: Color(0xFF252528),
+    bg: Color(0xFF0B0B0C),
+    surface: Color(0xFF141415),
+    surfaceAlt: Color(0xFF1A1A1C),
+    border: Color(0xFF2A2A2D),
+    borderStrong: Color(0xFF66666F),
+    text: Color(0xFFF4F4F5),
+    textSecondary: Color(0xFF8B8B92),
     textDisabled: Color(0xFF66787D),
     success: Color(0xFF4ADE80),
     successBg: Color(0xFF12301E),
@@ -248,6 +248,41 @@ abstract final class AppRadius {
   static const control = 8.0, card = 12.0, dialog = 16.0;
 }
 
+abstract final class OperatorStyle {
+  static const sidebarWidth = 236.0;
+  static const mapCellHeight = 31.0;
+  static const mapCellGap = 5.0;
+  static const cardRadius = 22.0;
+  static const fieldRadius = 12.0;
+  static const logoSize = 64.0;
+  static const _darkSidebar = Color(0xFF101011);
+  static const _darkField = Color(0xFF161618);
+  static const _darkSector = Color(0xFF18181A);
+  static const _darkCell = Color(0xFF2A2A2D);
+  static const _darkEmpty = Color(0xFF1E1E20);
+  static const _darkSelected = Color(0xFFFFFFFF);
+  static const _darkSelectedText = Color(0xFF111111);
+
+  static Color sidebar(BuildContext context) =>
+      isDark(context) ? _darkSidebar : context.colors.surface;
+  static Color sector(BuildContext context) =>
+      isDark(context) ? _darkSector : context.colors.surface;
+  static Color cell(BuildContext context, {required bool occupied}) =>
+      isDark(context)
+      ? occupied
+            ? _darkCell
+            : _darkEmpty
+      : occupied
+      ? context.colors.primaryContainer
+      : context.colors.surfaceAlt;
+  static Color selectedCell(BuildContext context) =>
+      isDark(context) ? _darkSelected : context.colors.primary;
+  static Color selectedCellText(BuildContext context) =>
+      isDark(context) ? _darkSelectedText : context.colors.onPrimary;
+  static bool isDark(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark;
+}
+
 ThemeData warehouseTheme([Brightness brightness = Brightness.light]) {
   final c = brightness == Brightness.dark ? AppColors.dark : AppColors.light;
   final scheme = ColorScheme(
@@ -269,13 +304,13 @@ ThemeData warehouseTheme([Brightness brightness = Brightness.light]) {
     surfaceTint: Colors.transparent,
   );
   final inputBorder = OutlineInputBorder(
-    borderRadius: BorderRadius.circular(AppRadius.control),
-    borderSide: BorderSide(color: c.borderStrong),
+    borderRadius: BorderRadius.circular(OperatorStyle.fieldRadius),
+    borderSide: BorderSide(color: c.border),
   );
   final base = ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
-    fontFamily: 'Montserrat',
+    fontFamily: 'Inter',
     visualDensity: VisualDensity.compact,
     extensions: [c],
     scaffoldBackgroundColor: c.bg,
@@ -290,13 +325,13 @@ ThemeData warehouseTheme([Brightness brightness = Brightness.light]) {
             displaySmall: semiBold,
             headlineLarge: semiBold,
             headlineMedium: semiBold,
-            headlineSmall: semiBold,
+            headlineSmall: TextStyle(fontWeight: FontWeight.w600, fontSize: 24),
             titleLarge: semiBold,
             titleMedium: semiBold,
             titleSmall: semiBold,
-            bodyLarge: semiBold,
-            bodyMedium: semiBold,
-            bodySmall: semiBold,
+            bodyLarge: TextStyle(fontWeight: FontWeight.w400, fontSize: 14),
+            bodyMedium: TextStyle(fontWeight: FontWeight.w400, fontSize: 14),
+            bodySmall: TextStyle(fontWeight: FontWeight.w400, fontSize: 12),
             labelLarge: semiBold,
             labelMedium: semiBold,
             labelSmall: semiBold,
@@ -305,26 +340,29 @@ ThemeData warehouseTheme([Brightness brightness = Brightness.light]) {
         .apply(bodyColor: c.text, displayColor: c.text),
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
-      fillColor: c.surface,
+      fillColor: brightness == Brightness.dark
+          ? OperatorStyle._darkField
+          : c.surface,
       border: inputBorder,
       enabledBorder: inputBorder,
       focusedBorder: inputBorder.copyWith(
         borderSide: BorderSide(color: c.primaryStrong, width: 2),
       ),
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: AppSpace.m,
-        vertical: AppSpace.s,
-      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: c.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.dialog),
+        borderRadius: BorderRadius.circular(OperatorStyle.cardRadius),
+        side: BorderSide(color: c.border),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: ButtonStyle(
-        minimumSize: const WidgetStatePropertyAll(Size(0, 36)),
+        minimumSize: const WidgetStatePropertyAll(Size(0, 42)),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        ),
         backgroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) return c.surfaceAlt;
           if (states.contains(WidgetState.pressed)) return c.primaryPressed;
@@ -343,18 +381,30 @@ ThemeData warehouseTheme([Brightness brightness = Brightness.light]) {
         ),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.control),
+            borderRadius: BorderRadius.circular(OperatorStyle.fieldRadius),
           ),
         ),
       ),
     ),
     dataTableTheme: DataTableThemeData(
-      dataRowMinHeight: 40,
-      dataRowMaxHeight: 40,
+      dataRowMinHeight: 52,
+      dataRowMaxHeight: 52,
+      headingRowHeight: 30,
       headingRowColor: WidgetStatePropertyAll(c.surfaceAlt),
       dataRowColor: WidgetStateProperty.resolveWith(
         (states) =>
             states.contains(WidgetState.selected) ? c.primaryContainer : null,
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: c.text,
+        backgroundColor: c.surfaceAlt,
+        side: BorderSide(color: c.border),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(OperatorStyle.fieldRadius),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
       ),
     ),
   );

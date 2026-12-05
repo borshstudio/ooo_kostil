@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'warehouse.dart';
 import 'ui_kit/warehouse_theme.dart';
 
-const _cellGap = AppSpace.s;
+const _cellGap = OperatorStyle.mapCellGap;
 const _minCellWidth = 72.0;
 
 class WarehouseMap extends StatelessWidget {
@@ -67,7 +67,7 @@ class WarehouseMap extends StatelessWidget {
         const SizedBox(height: 14),
         DecoratedBox(
           decoration: BoxDecoration(
-            color: context.colors.bg,
+            color: OperatorStyle.sidebar(context),
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: context.colors.border),
           ),
@@ -181,7 +181,7 @@ class _Zone extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: context.colors.surface,
+        color: OperatorStyle.sector(context),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: context.colors.border),
       ),
@@ -279,7 +279,7 @@ class _Zone extends StatelessWidget {
                 if (column != columns.first) const SizedBox(width: _cellGap),
                 Expanded(
                   child: SizedBox(
-                    height: 56,
+                    height: OperatorStyle.mapCellHeight,
                     child: _tile(locations[(row, column)]),
                   ),
                 ),
@@ -338,14 +338,12 @@ class _CellTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fill = selected
-        ? context.colors.primary
+        ? OperatorStyle.selectedCell(context)
         : quantity != null
         ? context.colors.warningBg
-        : cell.occupied
-        ? context.colors.primaryContainer
-        : context.colors.surface;
+        : OperatorStyle.cell(context, occupied: cell.occupied);
     final foreground = selected
-        ? context.colors.onPrimary
+        ? OperatorStyle.selectedCellText(context)
         : context.colors.text;
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(7),
