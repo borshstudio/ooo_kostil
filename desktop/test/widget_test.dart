@@ -84,6 +84,27 @@ Future<void> _launch(WidgetTester tester, WarehouseApi api) async {
 }
 
 void main() {
+  testWidgets('Отбор из ячейки подставляет тип, адрес и единственный товар', (
+    tester,
+  ) async {
+    final api = _RecordedDemo()..quantities['A-1-1'] = 4;
+    await _launch(tester, api);
+    await tester.tap(find.text('A-1-1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Отобрать отсюда'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '2');
+    await tester.tap(find.text('Создать задание'));
+    await tester.pumpAndSettle();
+    expect(api.submitted?.toJson(), {
+      'type': 'PICK',
+      'productId': 'p1',
+      'plannedQty': 2,
+      'from': 'A-1-1',
+      'to': null,
+    });
+  });
+
   testWidgets(
     'Остатки сохраняются при обрыве и перечитываются после восстановления',
     (tester) async {
@@ -122,7 +143,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('A-1-1'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Выдать задание'));
+    await tester.tap(find.text('Разместить сюда'));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextFormField), '1000000000');
@@ -138,10 +159,7 @@ void main() {
     await tester.tap(find.text('Создать задание'));
     await tester.pumpAndSettle();
     expect(find.text('Создать задание'), findsNothing);
-    await tester.tap(find.text('Проверить задания'));
-    await tester.pumpAndSettle();
-    expect(find.text('Складские задания'), findsOneWidget);
-    expect(find.text('DEMO-001'), findsOneWidget);
+    expect(find.text('Задание DEMO-001 создано · Открыто'), findsOneWidget);
     expect(api.submissions, 1);
   });
 
@@ -227,7 +245,7 @@ void main() {
       await tester.tap(find.text('A-1-1'));
       await tester.pumpAndSettle();
       expect(find.text('Ячейка свободна.'), findsOneWidget);
-      await tester.tap(find.text('Выдать задание'));
+      await tester.tap(find.text('Разместить сюда'));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextFormField), '10');
@@ -329,7 +347,7 @@ void main() {
 
       await tester.tap(find.text('A-1-3'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Выдать задание'));
+      await tester.tap(find.text('Разместить сюда'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Размещение'));
       await tester.pumpAndSettle();
@@ -338,7 +356,7 @@ void main() {
       await tester.enterText(find.byType(TextFormField), '20');
       await tester.pumpAndSettle();
 
-      expect(find.text('В ячейке A-1-3 доступно 12 шт.'), findsOneWidget);
+      expect(find.textContaining('В A-1-3 сейчас 12 шт.'), findsOneWidget);
       expect(api.submitted, isNull);
       final suggestion = find.descendant(
         of: find.byType(AlertDialog),

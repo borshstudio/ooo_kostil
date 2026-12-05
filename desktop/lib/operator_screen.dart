@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'core/warehouse_snapshot.dart';
 import 'task_details.dart';
@@ -31,6 +32,7 @@ class OperatorScreen extends StatefulWidget {
 class _OperatorScreenState extends State<OperatorScreen>
     with WidgetsBindingObserver {
   final _query = TextEditingController();
+  final _searchFocus = FocusNode();
   final _taskSearch = TextEditingController();
   final _cellRevision = ValueNotifier(0);
   Timer? _poll;
@@ -88,6 +90,7 @@ class _OperatorScreenState extends State<OperatorScreen>
     _debounce?.cancel();
     _deltaTimer?.cancel();
     _query.dispose();
+    _searchFocus.dispose();
     _taskSearch.dispose();
     _cellRevision.dispose();
     widget.api.close();
@@ -286,15 +289,28 @@ class _OperatorScreenState extends State<OperatorScreen>
       _cellError = null;
     });
     if (_items == null) unawaited(_loadCell(address));
-    final issueTask = await showDialog<bool>(
+    final issueTask = await showDialog<OperationType>(
       context: context,
       builder: (context) => ValueListenableBuilder<int>(
         valueListenable: _cellRevision,
         builder: (context, _, _) => _cellDialog(context, address),
       ),
     );
-    if (mounted && issueTask == true && _address == address) {
-      await _newTask(address: address);
+    if (mounted && issueTask != null && _address == address) {
+      final items = _items ?? [];
+      final match = _product;
+      final product = items.length == 1
+          ? Product(items.single.productId, items.single.productName)
+          : null;
+      await _newTask(
+        address: address,
+        type: issueTask,
+        product: issueTask.requiresFrom
+            ? items.any((item) => item.productId == match?.id)
+                  ? match
+                  : product
+            : match,
+      );
     }
   }
 
@@ -388,7 +404,11 @@ class _OperatorScreenState extends State<OperatorScreen>
     }
   }
 
-  Future<void> _newTask({String? address}) async {
+  Future<void> _newTask({
+    String? address,
+    OperationType type = OperationType.putaway,
+    Product? product,
+  }) async {
     if (_taskOpen || _cells.isEmpty || _offline) return;
     _taskOpen = true;
     try {
@@ -399,7 +419,8 @@ class _OperatorScreenState extends State<OperatorScreen>
           api: widget.api,
           cells: _cells,
           address: address,
-          product: _product,
+          product: address == null ? product ?? _product : product,
+          initialType: type,
         ),
       );
       if (!mounted || result == null) return;
@@ -423,8 +444,33 @@ class _OperatorScreenState extends State<OperatorScreen>
     }
   }
 
+  void _focusSearch() {
+    _navigate(_Section.map);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocus.requestFocus();
+    });
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+          _focusSearch,
+      const SingleActivator(LogicalKeyboardKey.keyN, control: true): _newTask,
+      const SingleActivator(LogicalKeyboardKey.f5): _manualRefresh,
+      for (final (key, section) in [
+        (LogicalKeyboardKey.digit1, _Section.overview),
+        (LogicalKeyboardKey.digit2, _Section.map),
+        (LogicalKeyboardKey.digit3, _Section.catalog),
+        (LogicalKeyboardKey.digit4, _Section.tasks),
+        (LogicalKeyboardKey.digit5, _Section.journal),
+      ])
+        SingleActivator(key, control: true): () => _navigate(section),
+    },
+    child: Focus(autofocus: true, skipTraversal: true, child: _workspace()),
+  );
+
+  Widget _workspace() => Scaffold(
     body: Row(
       children: [
         _Navigation(section: _section, onSelect: _navigate),
@@ -549,12 +595,17 @@ class _OperatorScreenState extends State<OperatorScreen>
         const SizedBox(width: 8),
         const ThemeToggle(),
         IconButton(
+          tooltip: 'Найти товар · Ctrl+K',
+          onPressed: _focusSearch,
+          icon: const Icon(Icons.search_rounded),
+        ),
+        IconButton(
           tooltip: 'Виртуальный склад',
           onPressed: () => WarehouseSimulationScreen.open(context),
           icon: Icon(Icons.science_outlined),
         ),
         IconButton(
-          tooltip: 'Обновить данные',
+          tooltip: 'Обновить · F5',
           onPressed: _refreshing ? null : _manualRefresh,
           icon: Icon(Icons.refresh),
         ),
@@ -565,10 +616,13 @@ class _OperatorScreenState extends State<OperatorScreen>
             icon: Icon(Icons.logout),
           ),
         const SizedBox(width: 6),
-        FilledButton.icon(
-          onPressed: _cells.isEmpty || _offline ? null : () => _newTask(),
-          icon: Icon(Icons.add, size: 19),
-          label: const Text('Новое задание'),
+        Tooltip(
+          message: _offline ? 'Нет связи с сервером' : 'Новое задание · Ctrl+N',
+          child: FilledButton.icon(
+            onPressed: _cells.isEmpty || _offline ? null : () => _newTask(),
+            icon: const Icon(Icons.add_rounded, size: 19),
+            label: const Text('Новое задание'),
+          ),
         ),
       ],
     ),
@@ -847,6 +901,7 @@ class _OperatorScreenState extends State<OperatorScreen>
   }
 
   Widget _searchInput() => TextField(
+    focusNode: _searchFocus,
     controller: _query,
     onChanged: _scheduleSearch,
     decoration: InputDecoration(
@@ -1007,10 +1062,23 @@ class _OperatorScreenState extends State<OperatorScreen>
           onPressed: () => Navigator.pop(context),
           child: const Text('Закрыть'),
         ),
-        FilledButton.icon(
-          onPressed: cell == null ? null : () => Navigator.pop(context, true),
-          icon: Icon(Icons.add, size: 18),
-          label: const Text('Выдать задание'),
+        OutlinedButton(
+          onPressed: !_offline && items != null && items.isNotEmpty
+              ? () => Navigator.pop(context, OperationType.move)
+              : null,
+          child: const Text('Переместить отсюда'),
+        ),
+        OutlinedButton(
+          onPressed: !_offline && items != null && items.isNotEmpty
+              ? () => Navigator.pop(context, OperationType.pick)
+              : null,
+          child: const Text('Отобрать отсюда'),
+        ),
+        FilledButton(
+          onPressed: cell == null || _offline
+              ? null
+              : () => Navigator.pop(context, OperationType.putaway),
+          child: const Text('Разместить сюда'),
         ),
       ],
     );

@@ -17,6 +17,14 @@ abstract interface class WarehouseApi {
   void close();
 }
 
+extension OpenWarehouseTasks on WarehouseApi {
+  Future<List<WarehouseTask>> openTasks() async {
+    final api = this;
+    if (api is HttpWarehouseApi) return api._openTasks();
+    return (await api.tasks()).where((task) => task.isOpen).toList();
+  }
+}
+
 class WarehouseApiException implements Exception {
   const WarehouseApiException(this.message, {this.code});
 
@@ -242,6 +250,9 @@ class HttpWarehouseApi implements WarehouseApi {
 
   @override
   Future<List<WarehouseTask>> tasks() => _list('tasks', WarehouseTask.fromJson);
+
+  Future<List<WarehouseTask>> _openTasks() =>
+      _list('tasks', WarehouseTask.fromJson, query: {'status': 'OPEN'});
 
   @override
   Future<WarehouseTask> createTask(TaskDraft draft) async {

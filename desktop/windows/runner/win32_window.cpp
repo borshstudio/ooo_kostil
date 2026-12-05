@@ -187,6 +187,15 @@ Win32Window::MessageHandler(HWND hwnd,
       }
       return 0;
 
+    case WM_GETMINMAXINFO: {
+      auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
+      const auto dpi = GetDpiForWindow(hwnd);
+      const double scale = dpi == 0 ? 1.0 : dpi / 96.0;
+      limits->ptMinTrackSize.x = Scale(1100, scale);
+      limits->ptMinTrackSize.y = Scale(680, scale);
+      return 0;
+    }
+
     case WM_DPICHANGED: {
       auto newRectSize = reinterpret_cast<RECT*>(lparam);
       LONG newWidth = newRectSize->right - newRectSize->left;

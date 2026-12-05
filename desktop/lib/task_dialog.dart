@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'operator_placement.dart';
 import 'placement_planner.dart';
+import 'ui_kit/warehouse_theme.dart';
 import 'voice_task.dart';
 import 'voice_task_dialog.dart';
 import 'warehouse.dart';
@@ -17,12 +18,14 @@ class TaskDialog extends StatefulWidget {
     required this.cells,
     this.address,
     this.product,
+    this.initialType = OperationType.putaway,
   });
 
   final WarehouseApi api;
   final List<WarehouseCell> cells;
   final String? address;
   final Product? product;
+  final OperationType initialType;
 
   @override
   State<TaskDialog> createState() => _TaskDialogState();
@@ -33,7 +36,7 @@ class _TaskDialogState extends State<TaskDialog> {
   final _quantity = TextEditingController();
   var _sourceField = GlobalKey<FormFieldState<String>>();
   var _destinationField = GlobalKey<FormFieldState<String>>();
-  OperationType _type = OperationType.putaway;
+  late OperationType _type = widget.initialType;
   String? _productId;
   String? _from;
   String? _to;
@@ -41,14 +44,17 @@ class _TaskDialogState extends State<TaskDialog> {
   Future<List<StockPosition>?>? _stock;
   bool _sending = false;
   bool _submissionUncertain = false;
+  bool _checkedForCreation = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _to = widget.address;
+    if (_type.requiresFrom) _from = widget.address;
+    if (_type == OperationType.putaway) _to = widget.address;
     _productId = widget.product?.id;
     _products = widget.api.products('');
+    _updateStock();
   }
 
   @override
@@ -58,30 +64,84 @@ class _TaskDialogState extends State<TaskDialog> {
   }
 
   Future<void> _submit() async {
-    if (_sending || !_form.currentState!.validate()) return;
+    if (_sending ||
+        (_submissionUncertain && !_checkedForCreation) ||
+        !_form.currentState!.validate()) {
+      return;
+    }
+    final draft = TaskDraft(
+      type: _type,
+      productId: _productId!,
+      quantity: int.parse(_quantity.text),
+      from: _type.requiresFrom ? _from : null,
+      to: _type.requiresTo ? _to : null,
+    );
     setState(() {
       _sending = true;
+      _submissionUncertain = false;
+      _checkedForCreation = false;
       _error = null;
     });
+    Set<String>? known;
     try {
-      final result = await widget.api.createTask(
-        TaskDraft(
-          type: _type,
-          productId: _productId!,
-          quantity: int.parse(_quantity.text),
-          from: _type.requiresFrom ? _from : null,
-          to: _type.requiresTo ? _to : null,
-        ),
-      );
+      known = (await widget.api.openTasks()).map((task) => task.id).toSet();
+      if (!mounted) return;
+      final result = await widget.api.createTask(draft);
       if (mounted) Navigator.of(context).pop(result);
     } catch (error) {
       if (!mounted) return;
+      if (error is TaskSubmissionUncertain && known != null) {
+        await _checkCreation(draft, known);
+        return;
+      }
       setState(() {
         _sending = false;
-        _submissionUncertain = error is TaskSubmissionUncertain;
         _error = error is WarehouseApiException
             ? error.message
             : 'Не удалось получить подтверждение от сервера.';
+      });
+    }
+  }
+
+  Future<void> _checkCreation(TaskDraft draft, Set<String> known) async {
+    setState(
+      () => _error = 'Не получили ответ. Проверяем, создано ли задание…',
+    );
+    List<WarehouseTask> matches;
+    try {
+      final open = await widget.api.openTasks();
+      matches = open
+          .where(
+            (task) =>
+                !known.contains(task.id) &&
+                task.type == draft.type &&
+                task.productId == draft.productId &&
+                task.plannedQuantity == draft.quantity &&
+                task.from == draft.from &&
+                task.to == draft.to,
+          )
+          .toList();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _submissionUncertain = true;
+        _error =
+            'Не удалось проверить, создано ли задание. Проверьте список заданий.';
+      });
+      return;
+    }
+    if (!mounted) return;
+    if (matches.length == 1) {
+      Navigator.of(context).pop(matches.single);
+    } else {
+      setState(() {
+        _sending = false;
+        _submissionUncertain = true;
+        _checkedForCreation = matches.isEmpty;
+        _error = matches.isEmpty
+            ? 'В списке открытых нет нового задания с этими данными.'
+            : 'Найдено несколько похожих заданий. Проверьте список.';
       });
     }
   }
@@ -180,7 +240,14 @@ class _TaskDialogState extends State<TaskDialog> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('В ячейке $_from доступно $available шт.'),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  'В $_from сейчас $available шт. Задание можно создать, '
+                  'но подтверждение будет отклонено.',
+                  style: TextStyle(color: context.colors.warning),
+                ),
+              ),
               if (alternatives.isNotEmpty)
                 Wrap(
                   spacing: 8,
@@ -208,189 +275,207 @@ class _TaskDialogState extends State<TaskDialog> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_sending,
-    child: AlertDialog(
-      title: const Text('Новое задание'),
-      content: SizedBox(
-        width: 430,
-        child: FutureBuilder(
-          future: _products,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const LinearProgressIndicator();
-            }
-            if (snapshot.hasError) {
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Не удалось загрузить список товаров.'),
-                  TextButton(
-                    onPressed: () =>
-                        setState(() => _products = widget.api.products('')),
-                    child: const Text('Повторить'),
-                  ),
-                ],
-              );
-            }
-            final products = snapshot.data!;
-            return Form(
-              key: _form,
-              child: SingleChildScrollView(
-                child: Column(
+    child: CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): () {
+          if (_form.currentState != null && !_submissionUncertain) _submit();
+        },
+      },
+      child: AlertDialog(
+        title: const Text('Новое задание'),
+        content: SizedBox(
+          width: 472,
+          child: FutureBuilder(
+            future: _products,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const LinearProgressIndicator();
+              }
+              if (snapshot.hasError) {
+                return Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton.icon(
-                        onPressed: _sending || _submissionUncertain
-                            ? null
-                            : () => _fillByVoice(products),
-                        icon: const Icon(Icons.mic_none),
-                        label: const Text('Заполнить голосом'),
-                      ),
+                    const Text('Не удалось загрузить список товаров.'),
+                    TextButton(
+                      onPressed: () =>
+                          setState(() => _products = widget.api.products('')),
+                      child: const Text('Повторить'),
                     ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<OperationType>(
-                      initialValue: _type,
-                      decoration: const InputDecoration(labelText: 'Операция'),
-                      items: [
-                        for (final type in OperationType.values)
-                          DropdownMenuItem(
-                            value: type,
-                            child: Text(type.label),
-                          ),
-                      ],
-                      onChanged: _sending
-                          ? null
-                          : (type) => setState(() {
-                              _type = type!;
-                              if (_type.requiresFrom) {
-                                _from ??= widget.address;
-                              }
-                              if (_type == OperationType.move && _to == _from) {
-                                _to = null;
-                              }
-                              if (_type == OperationType.putaway) {
-                                _to ??= widget.address;
-                              }
-                              _updateStock();
-                            }),
-                    ),
-                    const SizedBox(height: 14),
-                    DropdownButtonFormField<String>(
-                      initialValue: products.any((p) => p.id == _productId)
-                          ? _productId
-                          : null,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Товар'),
-                      items: [
-                        for (final product in products)
-                          DropdownMenuItem(
-                            value: product.id,
-                            child: Text(product.name),
-                          ),
-                      ],
-                      onChanged: _sending
-                          ? null
-                          : (value) => setState(() {
-                              _productId = value;
-                              _updateStock();
-                            }),
-                      validator: (value) =>
-                          value == null ? 'Выберите товар' : null,
-                    ),
-                    const SizedBox(height: 14),
-                    TextFormField(
-                      controller: _quantity,
-                      enabled: !_sending,
-                      decoration: const InputDecoration(
-                        labelText: 'Плановое количество',
-                        suffixText: 'шт.',
-                      ),
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      onChanged: (_) => setState(() {}),
-                      validator: (value) {
-                        final number = int.tryParse(value ?? '');
-                        return number == null ||
-                                number < 1 ||
-                                number > maxPlannedQuantity
-                            ? 'Введите целое число от 1 до 999 999 999.'
-                            : null;
-                      },
-                    ),
-                    if (_type.requiresFrom) ...[
-                      const SizedBox(height: 14),
-                      _address(
-                        'Откуда',
-                        _from,
-                        (value) => _from = value,
-                        key: _sourceField,
-                      ),
-                    ],
-                    if (_type.requiresTo) ...[
-                      const SizedBox(height: 14),
-                      _address(
-                        'Куда',
-                        _to,
-                        (value) => _to = value,
-                        key: _destinationField,
-                      ),
-                    ],
-                    if (_type == OperationType.putaway &&
-                        matchesOrganizerLayout(widget.cells) &&
-                        _productId != null &&
-                        (int.tryParse(_quantity.text) ?? 0) > 0 &&
-                        (int.tryParse(_quantity.text) ?? 0) <=
-                            maxPlannedQuantity)
-                      _PlacementSuggestion(
-                        key: ValueKey((_productId, _quantity.text)),
-                        api: widget.api,
-                        products: products,
-                        productId: _productId!,
-                        quantity: int.parse(_quantity.text),
-                        enabled: !_sending && !_submissionUncertain,
-                        onApply: (address) =>
-                            _destinationField.currentState?.didChange(address),
-                      ),
-                    if (_type.requiresFrom) _stockSuggestion(),
-                    if (_error case final error?) ...[
-                      const SizedBox(height: 14),
-                      Text(
-                        error,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+                  ],
+                );
+              }
+              final products = snapshot.data!;
+              return Form(
+                key: _form,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          onPressed: _sending || _submissionUncertain
+                              ? null
+                              : () => _fillByVoice(products),
+                          icon: const Icon(Icons.mic_none),
+                          label: const Text('Заполнить голосом'),
                         ),
                       ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<OperationType>(
+                        initialValue: _type,
+                        decoration: const InputDecoration(
+                          labelText: 'Операция',
+                        ),
+                        items: [
+                          for (final type in OperationType.values)
+                            DropdownMenuItem(
+                              value: type,
+                              child: Text(type.label),
+                            ),
+                        ],
+                        onChanged: _sending
+                            ? null
+                            : (type) => setState(() {
+                                _type = type!;
+                                if (_type.requiresFrom) {
+                                  _from ??= widget.address;
+                                }
+                                if (_type == OperationType.move &&
+                                    _to == _from) {
+                                  _to = null;
+                                }
+                                if (_type == OperationType.putaway) {
+                                  _to ??= widget.address;
+                                }
+                                _updateStock();
+                              }),
+                      ),
+                      const SizedBox(height: 14),
+                      DropdownButtonFormField<String>(
+                        initialValue: products.any((p) => p.id == _productId)
+                            ? _productId
+                            : null,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Товар'),
+                        items: [
+                          for (final product in products)
+                            DropdownMenuItem(
+                              value: product.id,
+                              child: Text(product.name),
+                            ),
+                        ],
+                        onChanged: _sending
+                            ? null
+                            : (value) => setState(() {
+                                _productId = value;
+                                _updateStock();
+                              }),
+                        validator: (value) =>
+                            value == null ? 'Выберите товар' : null,
+                      ),
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: _quantity,
+                        enabled: !_sending,
+                        decoration: const InputDecoration(
+                          labelText: 'Плановое количество',
+                          suffixText: 'шт.',
+                        ),
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        onChanged: (_) => setState(() {}),
+                        validator: (value) {
+                          final number = int.tryParse(value ?? '');
+                          return number == null ||
+                                  number < 1 ||
+                                  number > maxPlannedQuantity
+                              ? 'Введите целое число от 1 до 999 999 999.'
+                              : null;
+                        },
+                      ),
+                      if (_type.requiresFrom) ...[
+                        const SizedBox(height: 14),
+                        _address(
+                          'Откуда',
+                          _from,
+                          (value) => _from = value,
+                          key: _sourceField,
+                        ),
+                      ],
+                      if (_type.requiresTo) ...[
+                        const SizedBox(height: 14),
+                        _address(
+                          'Куда',
+                          _to,
+                          (value) => _to = value,
+                          key: _destinationField,
+                        ),
+                      ],
+                      if (_type == OperationType.putaway &&
+                          matchesOrganizerLayout(widget.cells) &&
+                          _productId != null &&
+                          (int.tryParse(_quantity.text) ?? 0) > 0 &&
+                          (int.tryParse(_quantity.text) ?? 0) <=
+                              maxPlannedQuantity)
+                        _PlacementSuggestion(
+                          key: ValueKey((_productId, _quantity.text)),
+                          api: widget.api,
+                          products: products,
+                          productId: _productId!,
+                          quantity: int.parse(_quantity.text),
+                          enabled: !_sending && !_submissionUncertain,
+                          onApply: (address) => _destinationField.currentState
+                              ?.didChange(address),
+                        ),
+                      if (_type.requiresFrom) _stockSuggestion(),
+                      if (_error case final error?) ...[
+                        const SizedBox(height: 14),
+                        Text(
+                          error,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            );
-          },
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _sending ? null : () => Navigator.pop(context),
-          child: Text(_submissionUncertain ? 'Закрыть' : 'Отмена'),
-        ),
-        if (_submissionUncertain)
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(context, TaskDialogAction.reviewTasks),
-            child: const Text('Проверить задания'),
-          )
-        else
-          FilledButton(
-            onPressed: _sending
-                ? null
-                : () {
-                    if (_form.currentState != null) _submit();
-                  },
-            child: Text(_sending ? 'Создаём…' : 'Создать задание'),
+              );
+            },
           ),
-      ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: _sending ? null : () => Navigator.pop(context),
+            child: Text(_submissionUncertain ? 'Закрыть' : 'Отмена'),
+          ),
+          if (_submissionUncertain && !_checkedForCreation)
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(context, TaskDialogAction.reviewTasks),
+              child: const Text('Проверить задания'),
+            )
+          else
+            FilledButton(
+              onPressed: _sending
+                  ? null
+                  : () {
+                      if (_form.currentState != null) _submit();
+                    },
+              child: Text(
+                _sending
+                    ? 'Создаём…'
+                    : _checkedForCreation
+                    ? 'Создать снова'
+                    : 'Создать задание',
+              ),
+            ),
+        ],
+      ),
     ),
   );
 }
