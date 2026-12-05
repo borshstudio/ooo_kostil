@@ -24,5 +24,6 @@ flutter:
     - assets/prototype/index.html
     - assets/prototype/dashboard.js
     - assets/prototype/live.js
+    - assets/prototype/choices.js
     - assets/fonts/Inter.ttf
     - assets/fonts/OFL.txt

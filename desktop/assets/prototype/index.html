@@ -167,7 +167,7 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
 .mhead h3{margin:0 0 6px;font-size:22px;font-weight:600}
 .xbtn{width:34px;height:34px;border-radius:10px;background:#1f1f22;border:1px solid var(--line);color:#bbb;cursor:pointer;display:grid;place-items:center}
 .xbtn:hover{color:#fff;border-color:#444}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .grid2 .full{grid-column:1/-1}
 .mfoot{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
 .mfoot .btn{flex:1;padding:11px 12px;white-space:nowrap}
@@ -236,6 +236,46 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
   .map-and-stock{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(180px,1fr) auto}
   .stock-panel{max-height:180px}
 }
+
+.choice{position:relative;min-width:0}
+.choice-trigger{width:100%;text-align:left;text-overflow:ellipsis}
+input.choice-trigger{padding-right:44px}
+button.choice-trigger{cursor:pointer;padding-right:36px;background:var(--panel2);position:relative}
+button.choice-trigger::after{content:'';position:absolute;right:15px;top:44%;width:7px;height:7px;border:solid var(--mut);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.choice-icon{background:none;border:0;color:var(--mut);position:absolute;inset:0 4px 0 auto;width:36px;cursor:pointer}
+.choice-icon svg{width:16px;fill:none;stroke:currentColor;stroke-width:2}
+.choice-popup{position:fixed;inset:auto;margin:0;padding:4px;overflow:auto;background:var(--panel2);border:1px solid var(--line);border-radius:12px;color:var(--text);box-shadow:0 10px 24px #0008}
+.choice-list{overflow:visible}
+.choice-list [role=option]{padding:9px 10px;border-radius:7px;cursor:pointer;line-height:1.35;overflow-wrap:anywhere}
+.choice-list [aria-selected=true]{color:var(--acc2)}
+.choice-list [role=option]:hover,.choice-list .active{background:var(--cell);color:var(--text)}
+.choice-list .active{outline:1px solid var(--acc2);outline-offset:-1px}
+.choice-status{padding:9px 10px;color:var(--mut);font-size:13px}
+.map-search{width:min(100%, 600px);margin-bottom:14px}
+.map-search-actions{display:flex;align-items:end;gap:8px}
+.map-search-actions .choice{flex:1}
+.live-map{grid-template-columns:repeat(auto-fit,minmax(min(100%, 285px),1fr));grid-auto-flow:row}
+.live-map .sector{min-width:0}
+.live-map .cells{grid-template-columns:repeat(auto-fill,minmax(min(100%, 51px),1fr))}
+.live-map .cell{min-width:0;width:100%;height:34px;padding:0 2px;border:1px solid var(--line);white-space:nowrap;line-height:1;font-variant-numeric:tabular-nums}
+.live-map .cell.e{border-style:dashed;color:var(--mut)}
+.live-map .cell.sel{border:2px solid var(--acc2)}
+.live-map .sector.sel{background:var(--panel);border-color:var(--acc);box-shadow:none}
+.live-map .sector.sel .cell{background:var(--cell);color:var(--text)}
+.live-map .sector.sel .cell.e{background:var(--panel2)}
+.live-map .sector.sel .cell .bar{background:var(--acc)}
+.live-map .sector.sel .sec-title,.live-map .sector.sel .sec-foot{color:var(--acc2)}
+.tools-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.tools-grid .pcard h3{margin:0 0 8px}
+.tools-grid .pcard p{color:var(--mut);margin:0 0 12px}
+.tools-grid .pcard .btn{margin-top:12px}
+.tools-grid .pcard .choice{margin-top:8px}
+.tools-side{display:grid;gap:14px}
+.tools-subhead{display:flex;align-items:center;justify-content:space-between;margin-top:16px}
+.tools-subhead h4{margin:0;font-size:14px}
+.tools-list{margin-top:12px;max-height:250px;display:grid;gap:6px}
+.tools-grid .tools-list button{justify-content:space-between;margin:0}
+@media(max-width:850px){.tools-grid{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -382,6 +422,21 @@ const TPL={
     <div class="full"><label class="fl">Срок выполнения</label><input class="inp" id="no-due" type="date"></div>
     <div class="full"><label class="fl">Комментарий</label><textarea class="inp" id="no-comment" placeholder="Дополнительная информация"></textarea></div>
   </div><div class="formactions"><button class="btn" data-act="order-create">Создать заказ</button><button class="btn ghost" data-act="ord-back">Отмена</button></div></div>`),
+...(useMock ? {} : {10:()=>shell('tools',`<div class="head"><div><h2>Инструменты оператора</h2><p id="tools-status" role="status"></p></div>
+  <button class="btn ghost" data-act="refresh-live">Обновить</button></div>
+  <div class="scroll"><div class="tools-grid">
+    <article class="pcard"><h3>Найти ячейку</h3><p>Введите адрес, чтобы открыть ячейку на карте.</p>
+      <select id="tools-cell" aria-label="Адрес ячейки"></select>
+      <div class="tools-subhead"><h4>Пустые ячейки</h4><b id="tools-empty-count"></b></div>
+      <div id="tools-empty" class="tools-list scroll"></div>
+    </article>
+    <div class="tools-side"><article class="pcard"><h3>Подбор размещения</h3><p>Подберите адрес для партии по остаткам и открытым заданиям.</p>
+      <button class="btn" type="button" data-act="tools-placement">Открыть форму размещения</button>
+    </article>
+    <article class="pcard"><h3>Виртуальный склад</h3><p>Сравните стратегии размещения на отдельной модели склада.</p>
+      <button class="btn ghost" type="button" data-act="tools-simulation">Открыть симулятор</button>
+    </article></div>
+  </div></div>`)}),
 9:()=>shell('buy',`<div class="head"><div><button type="button" class="backlink" data-act="form-back">${ic('back')}К формам</button><h2>Шаблон закупки</h2></div></div>
   <div class="formcard"><div class="grid2">
     <div class="full"><label class="fl">Товар</label><input class="inp" id="nf-product" placeholder="Наименование товара"></div>
@@ -409,6 +464,7 @@ const body = id => document.querySelector('#frame' + id + ' .frame-body');
 
 function go(id) {
   if (id === 3) renderDashboard();
+  if (id === 10) renderTools();
   document.getElementById('frame' + S.active).classList.remove('active');
   S.active = id;
   document.getElementById('frame' + id).classList.add('active');
@@ -593,6 +649,7 @@ world.addEventListener('click',e=>{
 });
 document.addEventListener('input',e=>{if(e.target.classList&&e.target.classList.contains('bad'))e.target.classList.remove('bad')});
 
+/* CHOICES */
 /* DASHBOARD_ADAPTER */
 /* LIVE_ADAPTER */
 /* ================= СТАРТ ================= */

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_windows/webview_windows.dart';
 
-import 'operator_screen.dart';
 import 'operator_placement.dart';
 import 'voice_task.dart';
 import 'warehouse.dart';
@@ -61,6 +60,9 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
         'assets/prototype/index.html',
       );
       final adapter = await rootBundle.loadString('assets/prototype/live.js');
+      final choices = await rootBundle.loadString(
+        'assets/prototype/choices.js',
+      );
       final dashboard = await rootBundle.loadString(
         'assets/prototype/dashboard.js',
       );
@@ -84,6 +86,7 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
 }
 ''')
           .replaceFirst('/* MODE */ false', widget.useMock.toString())
+          .replaceFirst('/* CHOICES */', choices)
           .replaceFirst('/* DASHBOARD_ADAPTER */', dashboard)
           .replaceFirst(
             '/* LIVE_ADAPTER */',
@@ -253,20 +256,6 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
           ),
         );
         return _taskJson(task);
-      case 'workbench':
-        unawaited(
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => OperatorScreen(
-                api: api,
-                isDemo: false,
-                ownsApi: false,
-                onDisconnect: () => Navigator.of(context).pop(),
-              ),
-            ),
-          ),
-        );
-        return null;
       default:
         throw const WarehouseApiException('Действие недоступно.');
     }

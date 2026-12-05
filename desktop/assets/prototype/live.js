@@ -74,11 +74,14 @@ const orderSubmit = body(8).querySelector('[data-act=order-create]');
 body(8).querySelector('h2').textContent = 'Новое задание';
 orderSubmit.textContent = 'Создать задание';
 const search = document.createElement('div');
-search.innerHTML = `<div class="grid2" style="margin-bottom:14px">
-  <input class="inp" id="live-search" placeholder="Поиск товара по названию" aria-label="Поиск товара по названию">
-  <select class="inp" id="live-product" aria-label="Товар"><option value="">Выберите товар</option></select>
-</div>`;
+search.className = 'map-search';
+search.innerHTML = `<label class="fl" for="live-product">Товар на карте</label>
+  <div class="map-search-actions">
+    <select id="live-product"></select>
+    <button class="btn ghost" type="button" data-act="clear-product" hidden>Сбросить</button>
+  </div>`;
 byId('mapStats').after(search);
+mapArea().classList.add('live-map');
 const stockPanel = document.createElement('aside');
 stockPanel.className = 'stock-panel';
 stockPanel.setAttribute('aria-labelledby', 'stock-title');
@@ -105,19 +108,18 @@ let cellDetails = null;
 let cellError = '';
 let cellUpdated = null;
 let cellRequest = 0;
-let searchRequest = 0;
 let stockRequest = 0;
-let stockTimer;
 let stock = null;
 let stockUpdated = null;
 let stockKnownAddresses = new Set();
 let stockError = '';
-let searchStatus = '';
-let searchFailed = false;
+let catalog = null;
+let catalogPending = null;
 let submissionNotice = '';
 const demoAddresses = ['A-1-1', 'A-1-2'];
 let selectedProduct = '';
-let formProducts = [];
+const mapProduct = byId('live-product');
+const mapChoice = mountChoice(mapProduct, {searchable:true, placeholder:'Название товара или артикул', onOpen:loadMapProducts});
 
 const notifyError = error => toast(error.message, true);
 const updated = date => date?.toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit', second:'2-digit'});
@@ -146,6 +148,9 @@ doLogin = async function () {
       url: service.value.trim(), username: byId('login').value, password: byId('pass').value
     });
     byId('pass').value = '';
+    clearTimeout(toastT);
+    byId('toast').classList.remove('show');
+    byId('toast').textContent = '';
     connected = true;
     session++;
     applyCells(cells);
@@ -176,12 +181,10 @@ function disconnect() {
   D.orders = [];
   renderOrders();
   closeOrder();
-  clearTimeout(stockTimer);
-  searchStatus = '';
-  searchFailed = false;
-  resetStock('');
-  byId('live-search').value = '';
-  byId('live-product').replaceChildren(new Option('Выберите товар', ''));
+  catalog = catalogPending = null;
+  mapProduct.replaceChildren(new Option('', ''));
+  mapChoice.refresh();
+  mapProduct.dispatchEvent(new Event('change'));
   byId('pass').value = '';
   void callHost('disconnect').catch(notifyError);
   go(1);
@@ -215,14 +218,15 @@ function applyCells(cells) {
     </div>`);
   renderMap();
   if (S.active === 3) renderDashboard();
+  if (S.active === 10) renderTools();
 }
 
 renderMap = function () {
-  const zones = [...new Set(allCells.map(c => c.zone))];
+  const zones = Map.groupBy(allCells, cell => cell.zone);
   const warehouse = WHD[0];
   const label = mapError
     ? `${mapError}${lastUpdate ? ' Последнее обновление: ' + updated(lastUpdate) : ''}`
-    : connected ? `${zones.length} секторов` : 'Подключитесь к 1С';
+    : connected ? `${zones.size} секторов` : 'Подключитесь к 1С';
   byId('mapTitle').textContent = warehouse.name;
   byId('mapSub').textContent = label;
   renderControls(byId('mapTabs'), '<button class="tab on" type="button" data-act="refresh-live">Обновить</button>');
@@ -230,15 +234,14 @@ renderMap = function () {
     ['Всего ячеек', warehouse.total], ['Занято', warehouse.occupied],
     ['Свободно', warehouse.total - warehouse.occupied], ['Заполненность', warehouse.fill + '%']
   ].map(([label, amount]) => `<div class="stat"><small>${label}</small><b>${lastUpdate ? amount : '—'}</b></div>`).join('');
-  renderControls(mapArea(), zones.map((zone, si) => {
-    const cells = allCells.filter(c => c.zone === zone);
+  renderControls(mapArea(), [...zones].map(([zone, cells], si) => {
     const count = cells.filter(c => c.occupied).length;
-    const rows = [...new Set(cells.map(c => c.row))];
-    const tiles = rows.map(row => {
-      const shelves = cells.filter(c => c.row === row);
-      const columns = [...new Set(cells.map(c => c.column))];
-      return `<div class="cells" style="grid-template-columns:repeat(${Math.min(columns.length, 8)},minmax(0,1fr))">${columns.map(column => {
-        const c = shelves.find(item => item.column === column);
+    const rows = Map.groupBy(cells, cell => cell.row);
+    const columns = [...new Set(cells.map(c => c.column))].sort((a,b) => a-b);
+    const tiles = [...rows.values()].map(shelves => {
+      const positions = new Map(shelves.map(cell => [cell.column, cell]));
+      return `<div class="cells">${columns.map(column => {
+        const c = positions.get(column);
         if (!c) return '<span></span>';
         const quantity = stock?.get(c.address);
         const description = `${c.address} · ${c.occupied ? 'Занята' : 'Свободна'}${quantity ? ' · ' + quantity + ' шт.' + (stockError ? ' · устарело' : '') : ''}`;
@@ -247,7 +250,7 @@ renderMap = function () {
           style="${quantity ? 'box-shadow:inset 0 0 0 2px var(--ok)' : ''}">${esc(c.address)}${c.occupied ? '<span class="bar" style="width:100%"></span>' : ''}</button>`;
       }).join('')}</div>`;
     }).join('');
-    return `<div class="sector ${zone === chosenZone ? 'sel' : ''}" data-act="sector" data-s="${si}" style="grid-column:span 2">
+    return `<div class="sector ${zone === chosenZone ? 'sel' : ''}" data-act="sector" data-s="${si}">
       <div class="sec-title"><button type="button" class="zone-button" data-act="sector" data-s="${si}" data-focus-key="zone:${esc(zone)}" aria-pressed="${zone === chosenZone}">Сектор ${esc(zone)}</button><span>${esc(zone)}</span></div>${tiles}
       <div class="sec-foot"><span>Сектор ${esc(zone)}</span><span>${count} / ${cells.length} занято</span></div></div>`;
   }).join('') || `<div class="empty" style="grid-column:1/-1">${connected && lastUpdate ? 'В схеме склада пока нет ячеек' : 'Ожидание данных склада…'}</div>`);
@@ -327,7 +330,7 @@ function renderStock() {
     ...demoAddresses.filter(address => known.has(address)),
     ...(chosenAddress ? [chosenAddress] : []),
   ]);
-  const status = !selectedProduct ? searchStatus || 'Найдите и выберите товар.'
+  const status = !selectedProduct ? 'Выберите товар, чтобы увидеть его остатки.'
     : stockError ? (stockUpdated
       ? `Остатки устарели. Последнее обновление: ${updated(stockUpdated)}. ${stockError}`
       : `Количество неизвестно. ${stockError}`)
@@ -356,41 +359,47 @@ function resetStock(productId) {
   renderMap();
 }
 
-function searchProducts(delay = 0) {
-  const request = ++searchRequest;
+function loadCatalog(force = false) {
+  if (catalogPending) return catalogPending;
+  if (catalog && !force) return Promise.resolve(catalog);
   const currentSession = session;
-  clearTimeout(stockTimer);
-  const query = byId('live-search').value.trim();
-  searchFailed = false;
-  searchStatus = query ? 'Ищем товар…' : '';
-  byId('live-product').replaceChildren(new Option('Выберите товар', ''));
-  resetStock('');
-  if (!query || !connected) return;
-  stockTimer = setTimeout(async () => {
-    try {
-      const products = await callHost('products', {query});
-      if (request !== searchRequest || session !== currentSession) return;
-      searchStatus = products.length ? '' : 'Товары не найдены.';
-      byId('live-product').replaceChildren(
-        new Option('Выберите товар', ''),
-        ...products.map(p => new Option(p.name, p.id))
-      );
-      if (products.length === 1) {
-        byId('live-product').value = products[0].id;
-        byId('live-product').dispatchEvent(new Event('change'));
-      }
-    } catch (error) {
-      if (request !== searchRequest || session !== currentSession) return;
-      searchFailed = true;
-      searchStatus = `Не удалось найти товар. ${error.message}`;
-    }
-    renderStock();
-  }, delay);
+  catalogPending = callHost('products', {query:''}).then(products => {
+    if (session === currentSession) catalog = products;
+    return products;
+  }).finally(() => {
+    if (session === currentSession) catalogPending = null;
+  });
+  return catalogPending;
 }
 
-byId('live-search').addEventListener('input', () => searchProducts(275));
-byId('live-product').addEventListener('change', () => {
-  resetStock(byId('live-product').value);
+function populateChoice(select, choice, items, value = select.value, emptyMessage = '') {
+  select.replaceChildren(new Option('', ''), ...items.map(item => new Option(item.name, item.id)));
+  select.value = items.some(item => item.id === value) ? value : '';
+  choice.refresh(emptyMessage);
+}
+
+async function loadMapProducts(force = false) {
+  if (!connected) return;
+  const currentSession = session;
+  if (!catalog) mapChoice.refresh('Загружаем товары…');
+  try {
+    const products = await loadCatalog(force);
+    if (session !== currentSession) return;
+    if (force || mapProduct.options.length <= 1) {
+      populateChoice(mapProduct, mapChoice, products, mapProduct.value, 'В каталоге пока нет товаров');
+      if (mapProduct.value !== selectedProduct) mapProduct.dispatchEvent(new Event('change'));
+    }
+  } catch (error) {
+    if (session === currentSession) {
+      mapChoice.refresh('Каталог недоступен. Закройте список и откройте его снова.');
+      if (force) notifyError(error);
+    }
+  }
+}
+
+mapProduct.addEventListener('change', () => {
+  search.querySelector('[data-act=clear-product]').hidden = !mapProduct.value;
+  resetStock(mapProduct.value);
   if (selectedProduct) void refreshStock(selectedProduct);
 });
 
@@ -453,7 +462,6 @@ openOrder = function (id) {
 };
 
 const orderField = (id, label, element) => `<div><label for="${id}" class="fl">${label}</label>${element}</div>`;
-const option = (value, label) => `<option value="${esc(value)}">${esc(label)}</option>`;
 orderFields.innerHTML = [
   orderField('live-type', 'Операция', '<select id="live-type" class="inp"><option value="PUTAWAY">Размещение</option><option value="MOVE">Перемещение</option><option value="PICK">Отбор</option></select>'),
   orderField('live-order-product', 'Товар', '<select id="live-order-product" class="inp"></select>'),
@@ -461,6 +469,20 @@ orderFields.innerHTML = [
   orderField('live-from', 'Откуда', '<select id="live-from" class="inp"></select>'),
   orderField('live-to', 'Куда', '<select id="live-to" class="inp"></select>')
 ].join('');
+const typeChoice = mountChoice(byId('live-type'));
+const productChoice = mountChoice(byId('live-order-product'), {
+  searchable:true, placeholder:'Название товара или артикул', onOpen:() => void loadFormProducts(),
+});
+const fromChoice = mountChoice(byId('live-from'), {searchable:true, placeholder:'Адрес ячейки', normalize:normalizeAddress});
+const toChoice = mountChoice(byId('live-to'), {searchable:true, placeholder:'Адрес ячейки', normalize:normalizeAddress});
+const purchaseWarehouse = byId('nf-wh');
+const fixedWarehouse = document.createElement('input');
+fixedWarehouse.className = 'inp';
+fixedWarehouse.id = purchaseWarehouse.id;
+fixedWarehouse.value = purchaseWarehouse.value;
+fixedWarehouse.readOnly = true;
+fixedWarehouse.setAttribute('aria-label', 'Склад');
+purchaseWarehouse.replaceWith(fixedWarehouse);
 const taskFormTools = document.createElement('div');
 taskFormTools.className = 'tabs';
 taskFormTools.style.marginBottom = '14px';
@@ -543,7 +565,7 @@ async function applyVoice() {
   try {
     const draft = await callHost('voiceTask', {text});
     if (revision !== voiceRevision || S.active !== 8) return;
-    if (!formProducts.some(product => product.id === draft.productId)) {
+    if (!catalog?.some(product => product.id === draft.productId)) {
       throw new Error('Товар отсутствует в списке. Откройте форму заново.');
     }
     byId('live-type').value = draft.type;
@@ -551,6 +573,7 @@ async function applyVoice() {
     byId('live-qty').value = draft.quantity;
     byId('live-from').value = draft.from ?? '';
     byId('live-to').value = draft.to ?? '';
+    syncTaskChoices();
     updateAddressFields();
     hideVoice();
     toast('Проверьте заполненные поля перед созданием задания.');
@@ -589,36 +612,42 @@ async function requestPlacement() {
   }
 }
 
-async function openForm(address) {
-  hideVoice();
-  const request = ++openFormRequest;
+function syncTaskChoices() {
+  for (const choice of [typeChoice, productChoice, fromChoice, toChoice]) choice.sync();
+}
+
+async function loadFormProducts() {
+  if (!connected || byId('live-order-product').options.length > 1) return;
+  const request = openFormRequest;
   const currentSession = session;
   const product = byId('live-order-product');
+  productChoice.refresh('Загружаем товары…');
+  try {
+    const products = await loadCatalog();
+    if (request !== openFormRequest || currentSession !== session) return;
+    populateChoice(product, productChoice, products, product.value || selectedProduct, 'В каталоге пока нет товаров');
+    orderSubmit.disabled = !products.length;
+  } catch (_) {
+    if (request !== openFormRequest || currentSession !== session) return;
+    productChoice.refresh('Каталог недоступен. Закройте список и откройте его снова.');
+  }
+}
+
+function openForm(address, placement = false) {
+  hideVoice();
+  openFormRequest++;
   orderSubmit.disabled = true;
-  formProducts = [];
-  product.innerHTML = option('', 'Загружаем товары…');
-  const addressOptions = option('', 'Выберите ячейку') + allCells.map(c => option(c.address, c.address)).join('');
-  byId('live-from').innerHTML = addressOptions;
-  byId('live-to').innerHTML = addressOptions;
-  byId('live-from').value = address || '';
-  byId('live-to').value = address || '';
+  const cells = allCells.map(cell => ({id:cell.address, name:cell.address}));
+  populateChoice(byId('live-order-product'), productChoice, [], '', 'Загружаем товары…');
+  populateChoice(byId('live-from'), fromChoice, cells, address, 'В схеме склада пока нет ячеек');
+  populateChoice(byId('live-to'), toChoice, cells, address, 'В схеме склада пока нет ячеек');
   byId('live-type').value = 'PUTAWAY';
   byId('live-qty').value = '';
+  syncTaskChoices();
   updateAddressFields();
   go(8);
-  byId('live-type').focus();
-  try {
-    const products = await callHost('products', {query:''});
-    if (request !== openFormRequest || currentSession !== session) return;
-    formProducts = products;
-    product.innerHTML = option('', 'Выберите товар') + formProducts.map(p => option(p.id,p.name)).join('');
-    if (!product.value && formProducts.some(p => p.id === selectedProduct)) product.value = selectedProduct;
-    orderSubmit.disabled = !formProducts.length;
-  } catch (error) {
-    if (request !== openFormRequest || currentSession !== session) return;
-    product.innerHTML = option('', 'Не удалось загрузить товары');
-    notifyError(error);
-  }
+  (placement ? productChoice : typeChoice).trigger.focus();
+  void loadFormProducts();
 }
 
 createOrder = async function () {
@@ -668,7 +697,6 @@ async function refresh(afterMutation = false) {
     return;
   }
   const currentSession = session;
-  if (searchFailed) searchProducts();
   loading = true;
   try {
     await Promise.all([
@@ -682,6 +710,7 @@ async function refresh(afterMutation = false) {
         mapError = error.message;
         dashboard.errors.set('cells', 'Схема склада временно недоступна.');
         renderMap();
+        if (S.active === 10) renderTools();
       }),
       callHost('tasks').then(tasks => {
         if (currentSession !== session || refreshQueued) return;
@@ -731,10 +760,41 @@ createForm = function () {
   }
 };
 
-for (const frame of [3,4,5,6,7,8,9]) {
+const toolsCell = byId('tools-cell');
+const toolsChoice = mountChoice(toolsCell, {searchable:true, placeholder:'Например, A-1-2', normalize:normalizeAddress});
+let toolsAddresses = '';
+
+function renderTools() {
+  statusText(byId('tools-status'), mapError
+    ? `Схема склада временно недоступна.${lastUpdate ? ' Последнее обновление: ' + updated(lastUpdate) : ''}`
+    : `Ячеек на складе: ${allCells.length}`);
+  const addresses = allCells.map(cell => cell.address);
+  const signature = JSON.stringify(addresses);
+  if (signature !== toolsAddresses) {
+    toolsAddresses = signature;
+    populateChoice(toolsCell, toolsChoice, addresses.map(address => ({id:address, name:address})),
+      toolsCell.value, 'В схеме склада пока нет ячеек');
+  }
+  const empty = allCells.filter(cell => !cell.occupied);
+  statusText(byId('tools-empty-count'), String(empty.length));
+  renderControls(byId('tools-empty'), empty.map(({address}) =>
+    `<button class="btn ghost" type="button" data-act="tools-cell" data-address="${esc(address)}"
+      data-focus-key="tools:${esc(address)}">${esc(address)} ${ic('arrow')}</button>`
+  ).join('') || '<p>По схеме склада пустых ячеек нет.</p>');
+}
+
+function openMapCell(address) {
+  if (!address) return;
+  go(7);
+  selectCell(address, true);
+}
+toolsCell.addEventListener('change', () => openMapCell(toolsCell.value));
+
+for (const frame of [3,4,5,6,7,8,9,10]) {
   const others = body(frame).querySelector('.others');
   others.insertAdjacentHTML('beforeend',
-    `<button type="button" class="nav" data-act="workbench" style="background:none;border:0;text-align:left;width:100%">${ic('grid')}Инструменты оператора</button>`);
+    `<button type="button" class="nav ${frame === 10 ? 'on' : ''}" data-nav="10"
+      ${frame === 10 ? 'aria-current="page"' : ''}>${ic('grid')}<span>Инструменты оператора</span></button>`);
 }
 const simulation = document.createElement('button');
 simulation.className = 'btn ghost';
@@ -743,7 +803,7 @@ simulation.style.cssText = 'position:absolute;left:16px;bottom:16px';
 simulation.onclick = () => void callHost('simulation').catch(notifyError);
 body(1).append(simulation);
 
-const guarded = new Set(['pick-wh','ord-add','ord-open','order-create','form-new','form-create','workbench','live-cell','live-cell-order']);
+const guarded = new Set(['pick-wh','ord-add','ord-open','order-create','form-new','form-create','live-cell','live-cell-order']);
 world.addEventListener('click', event => {
   const target = event.target.closest('[data-act], [data-nav]');
   if (!target) return;
@@ -767,7 +827,7 @@ world.addEventListener('click', event => {
     go(1);
   } else if (action === 'ord-add' || action === 'live-cell-order') {
     consume();
-    void openForm(action === 'live-cell-order' ? chosenAddress : null);
+    openForm(action === 'live-cell-order' ? chosenAddress : null);
   } else if (action === 'voice-task' || action === 'close-voice' || action === 'apply-voice') {
     consume();
     if (action === 'voice-task') showVoice();
@@ -779,7 +839,8 @@ world.addEventListener('click', event => {
     if (action === 'apply-placement' && suggestion) {
       byId('live-to').value = suggestion;
       resetAdvice();
-      byId('live-to').focus();
+      toChoice.sync();
+      toChoice.trigger.focus();
     }
   } else if (action === 'ord-open') {
     consume();
@@ -792,10 +853,18 @@ world.addEventListener('click', event => {
     selectCell(target.dataset.address, true);
   } else if (action === 'refresh-live') {
     consume();
+    if (S.active === 7) void loadMapProducts(true);
     void refresh();
-  } else if (action === 'workbench') {
+  } else if (action === 'clear-product') {
     consume();
-    void callHost('workbench').catch(notifyError);
+    mapProduct.value = '';
+    mapProduct.dispatchEvent(new Event('change'));
+    mapChoice.trigger.focus();
+  } else if (action === 'tools-cell' || action === 'tools-placement' || action === 'tools-simulation') {
+    consume();
+    if (action === 'tools-cell') openMapCell(target.dataset.address);
+    else if (action === 'tools-placement') openForm(null, true);
+    else void callHost('simulation').catch(notifyError);
   }
 }, true);
 

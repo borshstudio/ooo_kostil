@@ -1,3 +1,5 @@
+mountChoice(document.getElementById('dashboard-period'));
+
 /* Dashboard values come from separate server reads and retain their timestamps. */
 const dashboard = {
   cells: null, tasks: null, operations: null,

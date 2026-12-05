@@ -180,6 +180,13 @@ try {
     };
     const q = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
     const click = selector => inspect(q(selector) + '.click()');
+    const pointerClick = async selector => {
+      const {x, y} = await inspect('{const rect=' + q(selector) +
+        '.getBoundingClientRect(); ({x:rect.x + rect.width / 2, y:rect.y + rect.height / 2});}');
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await cdp.call('Input.dispatchMouseEvent', {type, x, y, button:'left', clickCount:1});
+      }
+    };
     const set = (selector, value, event = 'change') => inspect(
       '{const field=' + q(selector) + '; field.value=' + JSON.stringify(value) +
       '; field.dispatchEvent(new Event(' + JSON.stringify(event) + ',{bubbles:true}));}');
@@ -200,7 +207,23 @@ try {
     const stockAt = address => '[data-act=stock-cell][data-address="' + address + '"]';
     const tileAt = address => '[data-act=live-cell][data-address="' + address + '"]';
     const refreshMap = () => click(action(7, 'refresh-live'));
-    const search = text => set('#live-search', text, 'input');
+    const typeChoice = async (id, text) => {
+      await focus('#' + id + '-choice');
+      await set('#' + id + '-choice', text, 'input');
+    };
+    const optionAt = (id, index) => '#' + id + '-options [data-index="' + index + '"]';
+    const choose = async (id, query, label, withKeyboard = false) => {
+      await typeChoice(id, query);
+      await waitText(optionAt(id, 0), label);
+      if (withKeyboard) {
+        await key('ArrowDown', 40);
+        await key('Enter', 13);
+      } else {
+        await pointerClick(optionAt(id, 0));
+      }
+    };
+    const search = text => typeChoice('live-product', text);
+    const chooseBox = () => choose('live-product', 'упак кор', box.name, true);
     const pair = async (first, second) => {
       await waitText(stockAt('A-1-1'), first + ' шт.');
       await waitText(stockAt('A-1-2'), second + ' шт.');
@@ -216,17 +239,50 @@ try {
     await click(action(1, 'login'));
     await waitFrame(3);
     await waitText('#dashboard-stats', '40');
+    await pointerClick('#dashboard-period-choice');
+    await waitText(optionAt('dashboard-period', 1), 'За 7 дней');
+    await pointerClick(optionAt('dashboard-period', 1));
+    await waitText('#dashboard-period-choice', 'За 7 дней');
+    await click('#frame3 [data-nav="10"]');
+    await waitFrame(10);
+    await waitText('#tools-empty-count', '40');
+    await pointerClick('#tools-empty [data-address="A-1-2"]');
+    await waitFrame(7);
+    await waitText('#cellInfo', 'A-1-2');
+    await click('#frame7 [data-nav="10"]');
+    await choose('tools-cell', 'а 1 12', 'A-1-12', true);
+    await waitFrame(7);
+    await waitText('#cellInfo', 'A-1-12');
+    await click('#frame7 [data-nav="10"]');
+    await click(action(10, 'tools-placement'));
+    await waitFrame(8);
+    await waitText('#live-type-choice', 'Размещение');
+    await click('#frame8 [data-nav="3"]');
     await focus('#frame3 [data-nav="4"]');
     await key('Enter', 13);
     await waitFrame(4);
     await click('#frame4 .whcard button');
     await waitFrame(7);
     assert.equal(await inspect('document.querySelectorAll("[data-act=live-cell]").length'), 40);
+    const mapTilesFit = () => inspect(`[...document.querySelectorAll('[data-act=live-cell]')].every(tile => {
+      const range = document.createRange();
+      range.selectNode(tile.firstChild);
+      const text = range.getBoundingClientRect();
+      const bounds = tile.getBoundingClientRect();
+      return range.getClientRects().length === 1 && text.left >= bounds.left && text.right <= bounds.right;
+    })`);
+    for (const width of [1256, 940]) {
+      await cdp.call('Emulation.setDeviceMetricsOverride', {width, height:710, deviceScaleFactor:1, mobile:false});
+      assert.ok(await mapTilesFit(), 'Map labels must stay on one line at width ' + width);
+    }
+    await cdp.call('Emulation.clearDeviceMetricsOverride', {});
     await search('нет такого товара');
-    await waitText('#stock-status', 'Товары не найдены');
+    await waitText('#live-product-options + [role=status]', 'Ничего не найдено');
+    await key('Escape', 27);
+    assert.equal(await inspect(q('#live-product-choice') + '.getAttribute("aria-expanded")'), 'false');
     failStock = true;
     stockDelay = 900;
-    await search('коробка');
+    await chooseBox();
     await waitText('#stock-status', 'Загружаем остатки');
     await waitText('#stock-status', 'Количество неизвестно');
     assert.match(await read(stockAt('A-1-1')), /Неизвестно/);
@@ -272,17 +328,18 @@ try {
 
     await search('упаковочная');
     await until('Two products in search', () => inspect(q('#live-product') + '.options.length === 3'));
+    await waitText(optionAt('live-product', 1), tape.name);
     const beforeStockRace = stockReads;
     stockDelay = 1200;
-    await set('#live-product', box.id);
+    await chooseBox();
     await until('Delayed stock request', () => stockReads > beforeStockRace);
-    await set('#live-product', tape.id);
+    await choose('live-product', 'лен упак', tape.name);
     await waitText(stockAt('B-1-3'), '2 шт.');
     await delay(1250);
     assert.match(await read(stockAt('B-1-3')), /2 шт/);
-    await set('#live-product', box.id);
+    await chooseBox();
     await pair(0, 0);
-    console.log('PASS login, dashboard, 40 cells, search, stock, focus, partial outages and response ordering');
+    console.log('PASS login, dashboard, operator tools, map geometry, keyboard and pointer choices, stock and connection recovery');
 
     const draftFromVoice = async command => {
       await click(action(8, 'voice-task'));
@@ -327,7 +384,16 @@ try {
     await click(action(8, 'apply-placement'));
     assert.match(await value('#live-to'), /^[AB]-1-\d+$/);
     assert.equal(postCount, 0);
-    await set('#live-to', 'A-1-1');
+    await click('#live-type-choice');
+    await click(optionAt('live-type', 1));
+    await waitText('#live-type-choice', 'Перемещение');
+    await choose('live-from', 'а 1 2', 'A-1-2');
+    assert.equal(await value('#live-from'), 'A-1-2');
+    await click('#live-type-choice');
+    await click(optionAt('live-type', 0));
+    await choose('live-order-product', 'упак кор', box.name);
+    await choose('live-to', 'а-1-1', 'A-1-1', true);
+    assert.equal(await value('#live-to-choice'), 'A-1-1');
     await focus('#live-qty');
     await delay(5200);
     assert.equal(await active('id'), 'live-qty');
