@@ -1,13 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'demo_warehouse.dart';
 import 'map_panel.dart';
+import 'task_list.dart';
 import 'task_page.dart';
 import 'voice_panel.dart';
 import 'warehouse.dart';
 import 'warehouse_api.dart';
+import 'warehouse_design.dart';
 
 void main() => runApp(const WarehouseApp());
 
@@ -16,19 +19,9 @@ class WarehouseApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'УмныйСклад',
+    title: 'WMS Склад',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF146756)),
-      scaffoldBackgroundColor: const Color(0xFFF4F7F5),
-      inputDecorationTheme: const InputDecorationTheme(
-        border: OutlineInputBorder(),
-      ),
-      cardTheme: const CardThemeData(color: Colors.white, elevation: 0),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
-      ),
-    ),
+    theme: warehouseTheme,
     home: const ConnectionPage(),
   );
 }
@@ -118,37 +111,108 @@ class _ConnectionPageState extends State<ConnectionPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('УмныйСклад')),
-    body: ListView(
-      padding: const EdgeInsets.all(20),
+  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
+    value: SystemUiOverlayStyle.light,
+    child: Scaffold(
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment(0, 1.15),
+            radius: 0.9,
+            colors: [Color(0xFF31150F), wmsBackground],
+          ),
+        ),
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 22),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 400),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 22),
+                      child: WarehouseSurface(
+                        radius: 26,
+                        padding: const EdgeInsets.fromLTRB(22, 28, 22, 14),
+                        child: _signInForm(context),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _signInForm(BuildContext context) => AutofillGroup(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Подключение к складу',
-          style: Theme.of(context).textTheme.headlineSmall,
+        Align(
+          child: Container(
+            width: 64,
+            height: 64,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(19),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFFF06B46), Color(0xFFBF391F)],
+              ),
+              boxShadow: const [
+                BoxShadow(color: Color(0x40E75A38), blurRadius: 24),
+              ],
+            ),
+            child: const Text(
+              'W',
+              style: TextStyle(fontSize: 31, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
+        const Text(
+          'WMS Склад',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 27, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 5),
+        const Text(
+          'Вход для сотрудников склада',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: wmsMuted),
         ),
         const SizedBox(height: 20),
-        TextField(
-          controller: _url,
-          enabled: !_connecting,
-          keyboardType: TextInputType.url,
-          autocorrect: false,
-          decoration: const InputDecoration(labelText: 'URL сервиса 1С'),
-        ),
-        const SizedBox(height: 12),
         TextField(
           controller: _user,
           enabled: !_connecting,
           autocorrect: false,
-          decoration: const InputDecoration(labelText: 'Логин 1С'),
+          autofillHints: const [AutofillHints.username],
+          textInputAction: TextInputAction.next,
+          decoration: const InputDecoration(labelText: 'Логин'),
         ),
         const SizedBox(height: 12),
         TextField(
           controller: _password,
           enabled: !_connecting,
           obscureText: true,
+          autofillHints: const [AutofillHints.password],
+          textInputAction: TextInputAction.done,
           onSubmitted: (_) => _connect(),
-          decoration: const InputDecoration(labelText: 'Пароль 1С'),
+          decoration: const InputDecoration(labelText: 'Пароль'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _url,
+          enabled: !_connecting,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          decoration: const InputDecoration(labelText: 'URL сервиса 1С'),
         ),
         if (_error case final message?)
           Padding(
@@ -161,7 +225,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
         const SizedBox(height: 16),
         FilledButton(
           onPressed: _connecting ? null : _connect,
-          child: Text(_connecting ? 'Проверяем подключение…' : 'Подключиться'),
+          child: Text(_connecting ? 'Проверяем подключение…' : 'Войти'),
         ),
         const SizedBox(height: 8),
         OutlinedButton(
@@ -185,6 +249,8 @@ class _ConnectionPageState extends State<ConnectionPage> {
   );
 }
 
+enum _WorkbenchPage { orders, voice, map, completed }
+
 class Workbench extends StatefulWidget {
   const Workbench({
     super.key,
@@ -206,12 +272,20 @@ class Workbench extends StatefulWidget {
 class _WorkbenchState extends State<Workbench> {
   final _pending = <String, ConfirmationAttempt>{};
   final _resolved = <String>{};
+  final _started = <String>{};
+  final _justCompleted = <String, WarehouseTask>{};
   List<WarehouseTask> _tasks = [];
-  late int _tab = widget.demoRoute ? 2 : 0;
+  List<WarehouseTask> _history = [];
+  late _WorkbenchPage _page = widget.demoRoute
+      ? _WorkbenchPage.map
+      : _WorkbenchPage.orders;
+  OrderStage _stage = OrderStage.fresh;
   Future<void>? _taskRefresh;
+  Future<void>? _historyRefresh;
   int _taskRevision = 0;
   int _stockRevision = 0;
   String? _error;
+  String? _historyError;
   late final Timer _poll;
 
   @override
@@ -223,8 +297,9 @@ class _WorkbenchState extends State<Workbench> {
       unawaited(_reload());
     }
     _poll = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (_tab != 1 && ModalRoute.of(context)?.isCurrent == true) {
-        unawaited(_reload());
+      if (_page != _WorkbenchPage.voice &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        unawaited(_refreshVisible());
       }
     });
   }
@@ -267,11 +342,51 @@ class _WorkbenchState extends State<Workbench> {
     }
   }
 
+  Future<void> _refreshVisible() =>
+      _page == _WorkbenchPage.completed ? _reloadHistory() : _reload();
+
+  Future<void> _reloadHistory() {
+    if (_historyRefresh case final current?) return current;
+    final refresh = _readHistory().whenComplete(() {
+      if (mounted) setState(() => _historyRefresh = null);
+    });
+    setState(() {
+      _historyRefresh = refresh;
+    });
+    return refresh;
+  }
+
+  Future<void> _readHistory() async {
+    try {
+      final result = await widget.warehouse.completedTasks();
+      if (!mounted) return;
+      setState(() {
+        _history = result;
+        _historyError = null;
+        for (final task in result) {
+          _justCompleted.remove(task.id);
+        }
+      });
+    } on WarehouseError catch (error) {
+      if (mounted) setState(() => _historyError = error.message);
+    } on Object {
+      if (mounted) {
+        setState(() => _historyError = 'Не удалось прочитать историю заданий.');
+      }
+    }
+  }
+
   Future<WarehouseTask?> _open(
     WarehouseTask task, {
     bool fromRoute = false,
   }) async {
     WarehouseTask? completed;
+    final fresh =
+        !task.done &&
+        !fromRoute &&
+        !_started.contains(task.id) &&
+        !_pending.containsKey(task.id);
+    if (fromRoute) setState(() => _started.add(task.id));
     await Navigator.push<void>(
       context,
       MaterialPageRoute(
@@ -280,14 +395,22 @@ class _WorkbenchState extends State<Workbench> {
           warehouse: widget.warehouse,
           pending: _pending,
           demo: widget.demo,
+          onAccepted: fresh
+              ? () => setState(() => _started.add(task.id))
+              : null,
+          showMap: !fromRoute,
           onResolved: (result) {
             completed = result;
             if (!mounted) return;
             setState(() {
               _resolved.add(task.id);
+              _started.remove(task.id);
               _tasks = _tasks.where((item) => item.id != task.id).toList();
               _taskRevision++;
-              if (result != null) _stockRevision++;
+              if (result != null) {
+                _stockRevision++;
+                _justCompleted[result.id] = result;
+              }
             });
             unawaited(_reload());
           },
@@ -296,10 +419,27 @@ class _WorkbenchState extends State<Workbench> {
       ),
     );
     if (!mounted) return completed;
+    if (task.done) {
+      await _reloadHistory();
+      return null;
+    }
     // Discard any task snapshot requested before returning from the detail page.
-    setState(() => _taskRevision++);
+    setState(() {
+      _taskRevision++;
+      if (_pending.containsKey(task.id)) _stage = OrderStage.active;
+    });
     await _reload();
     return completed;
+  }
+
+  void _showPage(_WorkbenchPage page) {
+    setState(() => _page = page);
+    if (page != _WorkbenchPage.voice) unawaited(_refreshVisible());
+  }
+
+  void _selectStage(OrderStage stage) {
+    setState(() => _stage = stage);
+    unawaited(_refreshVisible());
   }
 
   @override
@@ -315,12 +455,29 @@ class _WorkbenchState extends State<Workbench> {
       for (final task in _tasks) task.id: task,
       for (final entry in _pending.entries) entry.key: entry.value.task,
     };
-    final loading = _taskRefresh != null;
-    final theme = Theme.of(context);
+    final onOrders = _page == _WorkbenchPage.orders;
+    final finished = _page == _WorkbenchPage.completed;
+    final stage = finished ? OrderStage.done : _stage;
+    final visibleTasks = switch (stage) {
+      OrderStage.fresh =>
+        tasks.values.where((task) => !_started.contains(task.id)).toList(),
+      OrderStage.active =>
+        tasks.values.where((task) => _started.contains(task.id)).toList(),
+      OrderStage.done => [
+        ..._justCompleted.values.toList().reversed,
+        ..._history,
+      ],
+    };
+    final backToOrders = BackButton(
+      onPressed: () => _showPage(_WorkbenchPage.orders),
+    );
     return PopScope(
-      canPop: _pending.isEmpty,
+      canPop: onOrders && _pending.isEmpty,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _pending.isNotEmpty) {
+        if (didPop) return;
+        if (!onOrders) {
+          _showPage(_WorkbenchPage.orders);
+        } else if (_pending.isNotEmpty) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
@@ -330,96 +487,109 @@ class _WorkbenchState extends State<Workbench> {
           );
         }
       },
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(widget.demo ? 'УмныйСклад · Демо' : 'УмныйСклад'),
-          actions: [
-            if (_tab == 0)
-              IconButton(
-                tooltip: 'Обновить',
-                onPressed: loading ? null : _reload,
-                icon: const Icon(Icons.refresh),
-              ),
-          ],
-        ),
-        body: IndexedStack(
-          index: _tab,
-          children: [
-            RefreshIndicator(
-              onRefresh: _reload,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(20),
-                children: [
-                  Text(
-                    'Открытые задания',
-                    style: theme.textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 16),
-                  if (loading) const LinearProgressIndicator(),
-                  if (_error case final error?)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Text(
-                        error,
-                        style: TextStyle(color: theme.colorScheme.error),
-                      ),
-                    ),
-                  if (tasks.isEmpty && !loading && _error == null)
-                    const Text('Открытых заданий пока нет.'),
-                  for (final task in tasks.values)
-                    Card(
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
-                        ),
-                        leading: Icon(switch (task.type) {
-                          TaskType.putaway => Icons.move_to_inbox_outlined,
-                          TaskType.move => Icons.swap_horiz,
-                          TaskType.pick => Icons.inventory_2_outlined,
-                        }),
-                        title: Text('${task.type.label} · №${task.id}'),
-                        subtitle: Text(
-                          '${task.productName}\n${task.route} · ${task.plannedQty} шт.'
-                          '${_pending.containsKey(task.id) ? '\nОжидает проверки результата' : ''}',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _open(task),
-                      ),
-                    ),
-                ],
-              ),
+      child: Theme(
+        data: warehouseTheme,
+        child: Scaffold(
+          appBar: switch (_page) {
+            _WorkbenchPage.orders => warehouseAppBar(
+              switch (_stage) {
+                OrderStage.active => 'Активные заказы',
+                OrderStage.fresh => 'Новые заказы',
+                OrderStage.done => 'Выполненные',
+              },
+              actions: [
+                IconButton(
+                  tooltip: 'Голос',
+                  onPressed: () => _showPage(_WorkbenchPage.voice),
+                  icon: const Icon(Icons.mic_none),
+                ),
+                IconButton(
+                  tooltip: 'Выполненные',
+                  onPressed: () => _showPage(_WorkbenchPage.completed),
+                  icon: const Icon(Icons.check),
+                ),
+              ],
             ),
-            VoicePanel(warehouse: widget.warehouse, active: _tab == 1),
-            MapPanel(
-              warehouse: widget.warehouse,
-              tasks: tasks.values.toList(),
-              active: _tab == 2,
-              demoRoute: widget.demoRoute,
-              stockRevision: _stockRevision,
-              openTask: (task) => _open(task, fromRoute: true),
-              reloadTasks: _reload,
+            _WorkbenchPage.voice => warehouseAppBar(
+              'Голосовой запрос',
+              leading: backToOrders,
             ),
-          ],
-        ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: _tab,
-          onDestinationSelected: (index) {
-            setState(() => _tab = index);
-            if (index != 1) unawaited(_reload());
+            _WorkbenchPage.map => warehouseAppBar(
+              'Карта склада',
+              leading: backToOrders,
+            ),
+            _WorkbenchPage.completed => warehouseAppBar(
+              'Выполненные',
+              leading: backToOrders,
+            ),
           },
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.fact_check_outlined),
-              label: 'Задания',
+          body: SafeArea(
+            top: false,
+            bottom: !onOrders,
+            child: IndexedStack(
+              index: switch (_page) {
+                _WorkbenchPage.orders || _WorkbenchPage.completed => 0,
+                _WorkbenchPage.voice => 1,
+                _WorkbenchPage.map => 2,
+              },
+              children: [
+                TaskList(
+                  stage: stage,
+                  tasks: visibleTasks,
+                  demo: widget.demo,
+                  loading: finished
+                      ? _historyRefresh != null
+                      : _taskRefresh != null,
+                  error: finished ? _historyError : _error,
+                  pending: _pending,
+                  refresh: _refreshVisible,
+                  open: _open,
+                ),
+                VoicePanel(
+                  warehouse: widget.warehouse,
+                  active: _page == _WorkbenchPage.voice,
+                ),
+                MapPanel(
+                  warehouse: widget.warehouse,
+                  tasks: tasks.values.toList(),
+                  active: _page == _WorkbenchPage.map,
+                  demoRoute: widget.demoRoute,
+                  stockRevision: _stockRevision,
+                  openTask: (task) => _open(task, fromRoute: true),
+                  reloadTasks: _reload,
+                ),
+              ],
             ),
-            NavigationDestination(icon: Icon(Icons.mic_none), label: 'Голос'),
-            NavigationDestination(
-              icon: Icon(Icons.route_outlined),
-              label: 'Карта',
-            ),
-          ],
+          ),
+          bottomNavigationBar: onOrders
+              ? NavigationBar(
+                  key: const ValueKey('order-navigation'),
+                  selectedIndex: _stage == OrderStage.active ? 0 : 1,
+                  onDestinationSelected: (index) {
+                    if (index == 2) {
+                      _showPage(_WorkbenchPage.map);
+                    } else {
+                      _selectStage(
+                        index == 0 ? OrderStage.active : OrderStage.fresh,
+                      );
+                    }
+                  },
+                  destinations: const [
+                    NavigationDestination(
+                      icon: Icon(Icons.list_alt_outlined),
+                      label: 'Активные',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.add),
+                      label: 'Новые',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.route_outlined),
+                      label: 'Карта',
+                    ),
+                  ],
+                )
+              : null,
         ),
       ),
     );

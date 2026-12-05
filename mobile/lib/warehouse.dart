@@ -47,6 +47,12 @@ class WarehouseTask {
   final bool done;
 
   String get route => [from, to].whereType<String>().join(' → ');
+
+  String? get routeDestination => switch (type) {
+    TaskType.pick => from,
+    TaskType.putaway => to,
+    TaskType.move => from == null || from == to ? null : to,
+  };
 }
 
 typedef Product = ({String id, String name});
@@ -103,6 +109,7 @@ class WarehouseError implements Exception {
 
 abstract interface class Warehouse {
   Future<List<WarehouseTask>> openTasks();
+  Future<List<WarehouseTask>> completedTasks();
   Future<WarehouseTask?> task(String id);
   Future<List<MapCell>> mapCells();
   Future<Product> scan(String taskId, String code);

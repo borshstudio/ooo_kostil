@@ -5,14 +5,12 @@ import 'package:flutter/material.dart';
 
 import 'picking_route.dart';
 import 'warehouse.dart';
+import 'warehouse_design.dart';
+import 'warehouse_map_2d.dart';
+import 'warehouse_map_3d.dart';
+import 'warehouse_map_style.dart';
 
-const _background = Color(0xFF141619);
-const _rack = Color(0xFF25282D);
-const _occupied = Color(0xFF383C42);
-const _empty = Color(0xFF1E3850);
-const _blue = Color(0xFF5C9CD1);
-const _pick = Color(0xFFFF9C42);
-const _route = Color(0xFF49E2DA);
+enum _MapView { plan, scene }
 
 class MapPanel extends StatefulWidget {
   const MapPanel({
@@ -24,25 +22,39 @@ class MapPanel extends StatefulWidget {
     required this.stockRevision,
     required this.openTask,
     required this.reloadTasks,
-  });
+  }) : routeTask = null;
+
+  const MapPanel.forTask({
+    super.key,
+    required this.warehouse,
+    required WarehouseTask task,
+    required this.openTask,
+  }) : routeTask = task,
+       tasks = const [],
+       active = true,
+       demoRoute = false,
+       stockRevision = 0,
+       reloadTasks = null;
 
   final Warehouse warehouse;
+  final WarehouseTask? routeTask;
   final List<WarehouseTask> tasks;
   final bool active;
   final bool demoRoute;
   final int stockRevision;
   final Future<WarehouseTask?> Function(WarehouseTask) openTask;
-  final Future<void> Function() reloadTasks;
+  final Future<void> Function()? reloadTasks;
 
   @override
   State<MapPanel> createState() => _MapPanelState();
 }
 
 class _MapPanelState extends State<MapPanel> {
+  _MapView _view = _MapView.plan;
   WarehouseLayout? _layout;
   Set<String>? _selected;
   String? _lastAddress;
-  bool _completedAny = false;
+  final _visitedAddresses = <String>{};
   Future<void>? _mapRefresh;
   String? _error;
 
@@ -98,7 +110,10 @@ class _MapPanelState extends State<MapPanel> {
   }
 
   Future<void> _refresh() async {
-    await Future.wait([_loadMap(), widget.reloadTasks()]);
+    await Future.wait([
+      _loadMap(),
+      if (widget.reloadTasks case final reload?) reload(),
+    ]);
   }
 
   Future<void> _choose(List<WarehouseTask> picks, Set<String> selected) async {
@@ -154,7 +169,7 @@ class _MapPanelState extends State<MapPanel> {
     setState(() {
       _selected = result;
       _lastAddress = null;
-      _completedAny = false;
+      _visitedAddresses.clear();
     });
   }
 
@@ -164,7 +179,7 @@ class _MapPanelState extends State<MapPanel> {
     setState(() {
       _selected = {...selected}..remove(task.id);
       _lastAddress = completed.from;
-      _completedAny = true;
+      if (_lastAddress case final address?) _visitedAddresses.add(address);
     });
   }
 
@@ -172,6 +187,13 @@ class _MapPanelState extends State<MapPanel> {
   Widget build(BuildContext context) {
     final loading = _mapRefresh != null;
     final layout = _layout;
+    final routeTask = widget.routeTask;
+    final destination = routeTask?.routeDestination;
+    final origin = routeTask?.type == TaskType.move ? routeTask!.from : null;
+    final destinationLabel =
+        routeTask == null || routeTask.type == TaskType.pick
+        ? 'К отбору'
+        : 'Ячейка назначения';
     final picks = widget.tasks
         .where((task) => task.type == TaskType.pick && task.from != null)
         .toList();
@@ -181,295 +203,246 @@ class _MapPanelState extends State<MapPanel> {
     final selectedTasks = picks
         .where((task) => selected.contains(task.id))
         .toList();
-    final addresses = selectedTasks.map((task) => task.from!).toSet();
-    final plan = layout?.plan(addresses, fromAddress: _lastAddress);
-    final nextAddress = plan?.stops.firstOrNull?.address;
-    final nextTask = selectedTasks
-        .where((task) => task.from == nextAddress)
-        .firstOrNull;
-    final nextEmpty =
-        nextAddress != null &&
-        layout?.tiles[nextAddress]?.cell.occupied == false;
+    final addresses = routeTask == null
+        ? selectedTasks.map((task) => task.from!).toSet()
+        : {?destination};
     final missing =
         layout != null &&
-        addresses.any((address) => !layout.tiles.containsKey(address));
-    final routeFinished = _completedAny && selectedTasks.isEmpty;
+        (addresses.any((address) => !layout.tiles.containsKey(address)) ||
+            (origin != null && !layout.tiles.containsKey(origin)));
+    final plan = routeTask != null && missing
+        ? layout.plan(const [])
+        : layout?.plan(addresses, fromAddress: origin ?? _lastAddress);
+    final nextAddress = plan?.stops.firstOrNull?.address;
+    final nextTask = nextAddress == null
+        ? null
+        : routeTask ??
+              selectedTasks
+                  .where((task) => task.from == nextAddress)
+                  .firstOrNull;
+    final nextEmpty =
+        nextTask?.type == TaskType.pick &&
+        layout?.tiles[nextAddress]?.cell.occupied == false;
+    final remainingStops = plan?.stops.map((stop) => stop.address).toSet();
+    final completedStops = remainingStops == null
+        ? 0
+        : _visitedAddresses.difference(remainingStops).length;
+    final progress =
+        routeTask != null || remainingStops == null || remainingStops.isEmpty
+        ? null
+        : '${completedStops + 1} из ${completedStops + remainingStops.length}';
+    final routeFinished = _visitedAddresses.isNotEmpty && selectedTasks.isEmpty;
+    final canShowMap =
+        layout != null && layout.tiles.isNotEmpty && plan != null;
 
-    return ColoredBox(
-      color: _background,
-      child: RefreshIndicator(
-        onRefresh: _refresh,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    widget.demoRoute ? 'Заказ № 1042' : 'Маршрут отбора',
-                    style: Theme.of(context).textTheme.titleLarge
-                        ?.copyWith(color: Colors.white),
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 18),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  routeTask != null
+                      ? 'Заказ №${routeTask.id}'
+                      : widget.demoRoute
+                      ? 'Заказ № 1042'
+                      : 'Маршрут отбора',
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (canShowMap) _modeSwitch(),
+            ],
+          ),
+          const Divider(),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              if (routeTask != null)
+                Expanded(child: Text(routeTask.type.label))
+              else
+                Flexible(
+                  child: TextButton(
+                    onPressed: picks.isEmpty
+                        ? null
+                        : () => _choose(picks, selected),
+                    style: TextButton.styleFrom(foregroundColor: wmsAccent),
+                    child: const Text('Выбрать задания'),
                   ),
                 ),
-                TextButton(
-                  onPressed: picks.isEmpty
-                      ? null
-                      : () => _choose(picks, selected),
-                  style: TextButton.styleFrom(foregroundColor: _route),
-                  child: const Text('Выбрать задания'),
-                ),
-                IconButton(
-                  onPressed: loading ? null : _refresh,
-                  tooltip: 'Обновить карту',
-                  color: Colors.white,
-                  icon: const Icon(Icons.refresh),
-                ),
-              ],
-            ),
-            if (loading) const LinearProgressIndicator(),
-            if (_error case final message?)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(message, style: const TextStyle(color: _pick)),
-              ),
-            if (layout != null && layout.tiles.isEmpty)
-              const Text(
-                'Нет ячеек для отображения.',
-                style: TextStyle(color: Colors.white),
-              ),
-            if (layout != null && layout.tiles.isNotEmpty && plan != null) ...[
-              _FloorPlan(layout: layout, plan: plan, targets: addresses),
-              const SizedBox(height: 12),
-              const Wrap(
-                spacing: 16,
-                runSpacing: 8,
-                children: [
-                  _Legend(color: _occupied, label: 'Занято'),
-                  _Legend(color: _empty, border: _blue, label: 'Пусто'),
-                  _Legend(color: _pick, label: 'К отбору'),
-                ],
+              IconButton(
+                onPressed: loading ? null : _refresh,
+                tooltip: 'Обновить карту',
+                icon: const Icon(Icons.refresh),
               ),
             ],
-            if (missing)
-              const Padding(
-                padding: EdgeInsets.only(top: 12),
-                child: Text(
-                  'Часть адресов отсутствует на карте. Проверьте задания.',
-                  style: TextStyle(color: _pick),
-                ),
+          ),
+          if (loading) const LinearProgressIndicator(),
+          if (_error case final message?)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(message, style: const TextStyle(color: mapTarget)),
+            ),
+          if (layout != null && layout.tiles.isEmpty)
+            const Text('Нет ячеек для отображения.'),
+          if (canShowMap) ...[
+            switch (_view) {
+              _MapView.plan => WarehouseMap2d(
+                key: const ValueKey('warehouse-map-2d'),
+                layout: layout,
+                route: plan,
+                nextAddress: nextAddress,
+                destinationLabel: destinationLabel,
+                completedStops: completedStops,
+                progress: progress,
               ),
-            if (nextTask != null)
-              Container(
-                margin: const EdgeInsets.only(top: 16),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: _rack,
-                  borderRadius: BorderRadius.circular(14),
+              _MapView.scene => WarehouseMap3d(
+                key: const ValueKey('warehouse-map-3d'),
+                layout: layout,
+                route: plan,
+                nextAddress: nextAddress,
+                completedStops: completedStops,
+                progress: progress,
+              ),
+            },
+            Wrap(
+              spacing: 16,
+              runSpacing: 8,
+              children: [
+                _Legend(
+                  color: _view == _MapView.scene ? mapStock : mapOccupied,
+                  label: 'Занято',
                 ),
+                const _Legend(color: mapEmpty, border: mapRail, label: 'Пусто'),
+                _Legend(color: mapTarget, label: destinationLabel),
+              ],
+            ),
+          ],
+          if (missing)
+            const Padding(
+              padding: EdgeInsets.only(top: 12),
+              child: Text(
+                'Часть адресов отсутствует на карте. Проверьте задания.',
+                style: TextStyle(color: mapTarget),
+              ),
+            ),
+          if (nextTask != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: WarehouseSurface(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
-                      'Следующая ячейка',
-                      style: TextStyle(color: Colors.white70),
+                    if (origin != null)
+                      Text(
+                        'Откуда · $origin',
+                        style: const TextStyle(color: mapRoute),
+                      ),
+                    Text(
+                      origin != null
+                          ? 'Куда'
+                          : nextTask.type == TaskType.putaway
+                          ? 'Ячейка размещения'
+                          : 'Следующая ячейка',
+                      style: const TextStyle(color: wmsMuted),
                     ),
                     Text(
                       nextAddress!,
-                      style: const TextStyle(color: Colors.white, fontSize: 24),
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     Text(
                       '${nextTask.productName} · ${nextTask.plannedQty} шт.',
-                      style: const TextStyle(color: Colors.white),
+                      style: const TextStyle(color: wmsMuted),
                     ),
                     if (nextEmpty)
-                      const Text(
-                        'По данным 1С ячейка пуста.',
-                        style: TextStyle(color: _pick),
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          'По данным 1С ячейка пуста.',
+                          style: TextStyle(color: mapTarget),
+                        ),
                       ),
                     const SizedBox(height: 10),
                     FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _pick,
-                        foregroundColor: _background,
-                      ),
-                      onPressed: () => _take(nextTask, selected),
-                      child: const Text('Перейти к отбору'),
+                      onPressed: routeTask == null
+                          ? () => _take(nextTask, selected)
+                          : () => widget.openTask(nextTask),
+                      child: Text(switch (nextTask.type) {
+                        TaskType.pick => 'Перейти к отбору',
+                        TaskType.putaway => 'Перейти к размещению',
+                        TaskType.move => 'Перейти к перемещению',
+                      }),
                     ),
                   ],
                 ),
-              )
-            else if (!missing && layout != null && !routeFinished)
-              Padding(
-                padding: const EdgeInsets.only(top: 16),
-                child: Text(
-                  picks.isEmpty
-                      ? 'Открытых заданий на отбор нет.'
-                      : 'Выберите задания, чтобы построить маршрут.',
-                  style: const TextStyle(color: Colors.white70),
-                ),
               ),
-            if (routeFinished)
-              const Padding(
-                padding: EdgeInsets.only(top: 16),
-                child: Text(
-                  'Маршрут завершён',
-                  style: TextStyle(color: _route),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _FloorPlan extends StatelessWidget {
-  const _FloorPlan({
-    required this.layout,
-    required this.plan,
-    required this.targets,
-  });
-
-  final WarehouseLayout layout;
-  final PickingRoute plan;
-  final Set<String> targets;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final unit = min(constraints.maxWidth / layout.width, 52.0);
-      final width = unit * layout.width;
-      final zones = <String, ({int left, int width})>{
-        for (final rack in layout.racks)
-          rack.zone: (left: rack.left, width: rack.width),
-      };
-      return Center(
-        child: InteractiveViewer(
-          minScale: 1,
-          maxScale: 4,
-          panEnabled: true,
-          child: SizedBox(
-            width: width,
-            height: unit * layout.height + 50,
-            child: Stack(
-              children: [
-                for (final zone in zones.entries)
-                  Positioned(
-                    top: 0,
-                    left: zone.value.left * unit,
-                    width: zone.value.width * unit,
-                    child: Text(
-                      'Зона ${zone.key}',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                  ),
-                Positioned(
-                  top: 26,
-                  left: 0,
-                  width: width,
-                  height: unit * layout.height,
-                  child: Stack(
-                    children: [
-                      for (final rack in layout.racks)
-                        Positioned(
-                          left: rack.left * unit,
-                          top: rack.y * unit,
-                          width: rack.width * unit,
-                          height: unit,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: _rack,
-                              borderRadius: BorderRadius.circular(9),
-                            ),
-                          ),
-                        ),
-                      for (final tile in layout.tiles.values)
-                        Positioned(
-                          left: tile.point.x * unit + 2,
-                          top: tile.point.y * unit + 2,
-                          width: max(1, unit - 4),
-                          height: max(1, unit - 4),
-                          child: _CellTile(
-                            cell: tile.cell,
-                            target: targets.contains(tile.cell.address),
-                          ),
-                        ),
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: CustomPaint(
-                            painter: _RoutePainter(plan, layout.restArea, unit),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Positioned(
-                  bottom: 0,
-                  left: 0,
-                  child: Text(
-                    'Зона отдыха',
-                    style: Theme.of(context).textTheme.labelSmall
-                        ?.copyWith(color: _route),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    },
-  );
-}
-
-class _CellTile extends StatelessWidget {
-  const _CellTile({required this.cell, required this.target});
-
-  final MapCell cell;
-  final bool target;
-
-  @override
-  Widget build(BuildContext context) {
-    final fill = target
-        ? _pick
-        : cell.occupied
-        ? _occupied
-        : _empty;
-    final label = target
-        ? 'К отбору'
-        : cell.occupied
-        ? 'Занято'
-        : 'Пусто';
-    return Semantics(
-      label: '${cell.address}, $label',
-      excludeSemantics: true,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: !cell.occupied && !target ? _blue : fill),
-        ),
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
+            )
+          else if (routeTask == null &&
+              !missing &&
+              layout != null &&
+              !routeFinished)
+            Padding(
+              padding: const EdgeInsets.only(top: 14),
               child: Text(
-                cell.address,
-                style: TextStyle(
-                  color: target ? _background : Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
+                picks.isEmpty
+                    ? 'Открытых заданий на отбор нет.'
+                    : 'Выберите задания, чтобы построить маршрут.',
+                style: const TextStyle(color: wmsMuted),
               ),
             ),
-          ),
-        ),
+          if (routeFinished)
+            const Padding(
+              padding: EdgeInsets.only(top: 14),
+              child: Text(
+                'Маршрут завершён',
+                style: TextStyle(color: mapRoute),
+              ),
+            ),
+        ],
       ),
     );
   }
+
+  Widget _modeSwitch() => SegmentedButton<_MapView>(
+    segments: const [
+      ButtonSegment(
+        value: _MapView.plan,
+        label: Text('2D'),
+        tooltip: 'Вид сверху',
+      ),
+      ButtonSegment(
+        value: _MapView.scene,
+        label: Text('3D'),
+        tooltip: 'Объёмный вид',
+      ),
+    ],
+    selected: {_view},
+    showSelectedIcon: false,
+    onSelectionChanged: (selected) => setState(() => _view = selected.single),
+    style: ButtonStyle(
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 14),
+      ),
+      foregroundColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected) ? wmsText : wmsMuted,
+      ),
+      backgroundColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? const Color(0xFF333337)
+            : wmsBackground,
+      ),
+      side: const WidgetStatePropertyAll(BorderSide(color: wmsBorder)),
+      shape: WidgetStatePropertyAll(
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    ),
+  );
 }
 
 class _Legend extends StatelessWidget {
@@ -492,66 +465,7 @@ class _Legend extends StatelessWidget {
         ),
       ),
       const SizedBox(width: 6),
-      Text(label, style: const TextStyle(color: Colors.white)),
+      Text(label, style: const TextStyle(color: wmsMuted, fontSize: 12)),
     ],
   );
-}
-
-class _RoutePainter extends CustomPainter {
-  _RoutePainter(this.plan, this.rest, this.unit);
-  final PickingRoute plan;
-  final GridPoint rest;
-  final double unit;
-
-  Offset _center(GridPoint point) =>
-      Offset((point.x + 0.5) * unit, (point.y + 0.5) * unit);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final start = _center(plan.path.first);
-    final path = Path()..moveTo(start.dx, start.dy);
-    for (final point in plan.path.skip(1)) {
-      final offset = _center(point);
-      path.lineTo(offset.dx, offset.dy);
-    }
-    final ink = Paint()..color = _route;
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = _route
-        ..strokeWidth = 3
-        ..strokeJoin = StrokeJoin.round
-        ..strokeCap = StrokeCap.round
-        ..style = PaintingStyle.stroke,
-    );
-    canvas.drawCircle(_center(rest), 4, ink);
-    if (plan.path.first != rest) canvas.drawCircle(start, 5, ink);
-    for (final (index, stop) in plan.stops.indexed) {
-      final center = _center(stop.point);
-      final radius = min(10.0, unit * 0.32);
-      canvas.drawCircle(center, radius, ink);
-      final number = TextPainter(
-        text: TextSpan(
-          text: '${index + 1}',
-          style: TextStyle(
-            color: _background,
-            fontSize: radius,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      number.paint(
-        canvas,
-        center - Offset(number.width / 2, number.height / 2),
-      );
-      number.dispose();
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _RoutePainter oldDelegate) =>
-      oldDelegate.plan != plan ||
-      oldDelegate.rest != rest ||
-      oldDelegate.unit != unit;
 }

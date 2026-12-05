@@ -90,9 +90,9 @@ class WarehouseLayout {
   }
 
   PickingRoute plan(Iterable<String> addresses, {String? fromAddress}) {
-    final start = fromAddress == null
-        ? restArea
-        : access(fromAddress) ?? restArea;
+    final origin = fromAddress == null ? null : access(fromAddress);
+    final start = origin ?? restArea;
+    final startAddress = origin == null ? null : fromAddress;
     final stops = addresses.toSet().where(tiles.containsKey).toList()..sort();
     if (stops.isEmpty) return PickingRoute([], [start], 0);
 
@@ -113,15 +113,21 @@ class WarehouseLayout {
       orderedStops.add((address: stops[index - 1], point: points[index]));
       previous = index;
     }
-    return PickingRoute(orderedStops, path, path.length - 1);
+    return PickingRoute(
+      orderedStops,
+      path,
+      path.length - 1,
+      startAddress: startAddress,
+    );
   }
 }
 
 class PickingRoute {
-  const PickingRoute(this.stops, this.path, this.steps);
+  const PickingRoute(this.stops, this.path, this.steps, {this.startAddress});
   final List<({String address, GridPoint point})> stops;
   final List<GridPoint> path;
   final int steps;
+  final String? startAddress;
 }
 
 List<int> _shortestOrder(List<List<int>> distances) {

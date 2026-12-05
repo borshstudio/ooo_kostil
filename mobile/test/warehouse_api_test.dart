@@ -54,6 +54,27 @@ void main() {
     },
   );
 
+  test('loads completed tasks with the DONE filter and the confirmed quantity', () async {
+    final api = WarehouseApi(
+      Uri.parse(base),
+      username: 'worker',
+      password: 'test',
+      client: MockClient((request) async {
+        expect(request.url, Uri.parse('$base/tasks?status=DONE'));
+        return http.Response(
+          '[{"id":"done-1","type":"PICK","status":"DONE","productId":"p1",'
+          '"productName":"Sample","plannedQty":4,"actualQty":3,"from":"A-1-2",'
+          '"to":null}]',
+          200,
+        );
+      }),
+    );
+    addTearDown(api.close);
+    final task = (await api.completedTasks()).single;
+    expect(task.done, isTrue);
+    expect(task.actualQty, 3);
+  });
+
   test(
     'reports authentication, role, redirect and invalid publication responses',
     () async {

@@ -7,6 +7,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 
 import 'cell_address.dart';
 import 'warehouse.dart';
+import 'warehouse_design.dart';
 
 class VoicePanel extends StatefulWidget {
   const VoicePanel({super.key, required this.warehouse, required this.active});
@@ -209,32 +210,74 @@ class _VoicePanelState extends State<VoicePanel> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.fromLTRB(16, 15, 16, 20),
       children: [
-        Text('Остатки по адресу', style: theme.textTheme.headlineSmall),
-        const SizedBox(height: 8),
-        const Text('Скажите «Остатки в ячейке А-1-1».'),
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          onPressed: _busy
-              ? null
-              : _listening
-              ? () => unawaited(_speech.stop())
-              : _listen,
-          icon: Icon(_listening ? Icons.stop_circle_outlined : Icons.mic_none),
-          label: Text(_listening ? 'Завершить запись' : 'Сказать адрес'),
+        WarehouseSurface(
+          radius: 18,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Остатки по адресу',
+                style: TextStyle(
+                  color: wmsText,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Скажите «Остатки в ячейке А-1-1».',
+                style: TextStyle(color: wmsMuted),
+              ),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: _busy
+                    ? null
+                    : _listening
+                    ? () => unawaited(_speech.stop())
+                    : _listen,
+                icon: Icon(
+                  _listening ? Icons.stop_circle_outlined : Icons.mic_none,
+                ),
+                label: Text(_listening ? 'Завершить запись' : 'Сказать адрес'),
+              ),
+            ],
+          ),
         ),
         if (_transcript.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: Text(_transcript, style: theme.textTheme.bodyMedium),
+            child: Text(_transcript, style: const TextStyle(color: wmsMuted)),
           ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _addressInput,
+          enabled: !_busy && !_listening,
+          textCapitalization: TextCapitalization.characters,
+          textInputAction: TextInputAction.search,
+          onSubmitted: (text) => _lookup(text, speak: false),
+          decoration: InputDecoration(
+            labelText: 'Ввести адрес',
+            hintText: 'A-1-1',
+            suffixIcon: IconButton(
+              tooltip: 'Найти ячейку',
+              onPressed: _busy || _listening
+                  ? null
+                  : () => _lookup(_addressInput.text, speak: false),
+              icon: const Icon(Icons.search),
+            ),
+          ),
+        ),
         if (_address case final address?)
           Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: Text('Ячейка $address', style: theme.textTheme.titleLarge),
+            padding: const EdgeInsets.only(top: 16, bottom: 8),
+            child: Text(
+              'Ячейка $address',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
           ),
         if (_busy)
           const Padding(
@@ -242,13 +285,18 @@ class _VoicePanelState extends State<VoicePanel> {
             child: LinearProgressIndicator(),
           ),
         if (_result case final result?)
-          Card(
+          WarehouseSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
             child: Column(
               children: [
                 if (result.items.isEmpty)
-                  const ListTile(title: Text('Ячейка пуста')),
+                  const ListTile(
+                    textColor: wmsText,
+                    title: Text('Ячейка пуста'),
+                  ),
                 for (final item in result.items)
                   ListTile(
+                    textColor: wmsText,
                     title: Text(item.name),
                     trailing: Text('${item.quantity} шт.'),
                   ),
@@ -268,28 +316,9 @@ class _VoicePanelState extends State<VoicePanel> {
             padding: const EdgeInsets.only(top: 12),
             child: Text(
               message,
-              style: TextStyle(color: theme.colorScheme.error),
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ),
-        const SizedBox(height: 20),
-        TextField(
-          controller: _addressInput,
-          enabled: !_busy && !_listening,
-          textCapitalization: TextCapitalization.characters,
-          textInputAction: TextInputAction.search,
-          onSubmitted: (text) => _lookup(text, speak: false),
-          decoration: InputDecoration(
-            labelText: 'Ввести адрес',
-            hintText: 'A-1-1',
-            suffixIcon: IconButton(
-              tooltip: 'Найти ячейку',
-              onPressed: _busy || _listening
-                  ? null
-                  : () => _lookup(_addressInput.text, speak: false),
-              icon: const Icon(Icons.search),
-            ),
-          ),
-        ),
       ],
     );
   }
