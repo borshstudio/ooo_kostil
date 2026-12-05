@@ -280,8 +280,29 @@ ThemeData warehouseTheme([Brightness brightness = Brightness.light]) {
     extensions: [c],
     scaffoldBackgroundColor: c.bg,
   );
+  const semiBold = TextStyle(fontWeight: FontWeight.w600);
   return base.copyWith(
-    textTheme: base.textTheme.apply(bodyColor: c.text, displayColor: c.text),
+    textTheme: base.textTheme
+        .merge(
+          const TextTheme(
+            displayLarge: semiBold,
+            displayMedium: semiBold,
+            displaySmall: semiBold,
+            headlineLarge: semiBold,
+            headlineMedium: semiBold,
+            headlineSmall: semiBold,
+            titleLarge: semiBold,
+            titleMedium: semiBold,
+            titleSmall: semiBold,
+            bodyLarge: semiBold,
+            bodyMedium: semiBold,
+            bodySmall: semiBold,
+            labelLarge: semiBold,
+            labelMedium: semiBold,
+            labelSmall: semiBold,
+          ),
+        )
+        .apply(bodyColor: c.text, displayColor: c.text),
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
       fillColor: c.surface,

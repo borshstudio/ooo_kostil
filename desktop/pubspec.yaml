@@ -23,4 +23,5 @@ flutter:
   fonts:
     - family: Montserrat
       fonts:
-        - asset: assets/fonts/Montserrat.ttf
+        - asset: assets/fonts/Montserrat-SemiBold.ttf
+          weight: 600
