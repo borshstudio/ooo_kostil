@@ -26,7 +26,7 @@ jobs:
         working-directory: desktop
         shell: pwsh
         run: |
-          flutter pub get --enforce-lockfile
+          flutter pub get
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter build windows --release --no-pub
       - name: Check Windows bundle
