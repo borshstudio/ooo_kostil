@@ -1,0 +1,49 @@
+name: Promote SmartWarehouse release
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: Published prerelease with the three build packages
+        required: true
+      release_tag:
+        description: Draft release for the same commit
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_TAG: ${{ inputs.source_tag }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Verify the source and destination
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          source_commit=$(gh api "repos/$GH_REPO/commits/$SOURCE_TAG" --jq .sha)
+          release_commit=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+          test "$source_commit" = "$release_commit"
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+      - name: Verify packages and publish
+        run: |
+          set -euo pipefail
+          assets=(SmartWarehouse-Android.apk SmartWarehouse-Windows-x64.zip SmartWarehouse-macOS.zip)
+          source_assets=$(gh api "repos/$GH_REPO/releases/tags/$SOURCE_TAG" --jq .assets)
+          mkdir release-assets
+          cd release-assets
+          for asset in "${assets[@]}"; do
+            gh release download "$SOURCE_TAG" --pattern "$asset"
+            expected=$(jq -er --arg name "$asset" '.[] | select(.name == $name) | .digest | sub("^sha256:"; "")' <<< "$source_assets")
+            printf '%s  %s\n' "$expected" "$asset" >> checksums.txt
+          done
+          sha256sum --check checksums.txt
+          gh release upload "$RELEASE_TAG" --clobber "${assets[@]}" checksums.txt
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest
