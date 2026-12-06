@@ -23,12 +23,17 @@ Future<({PlacementAdvice plan, String basis})?> suggestOperatorPlacement(
   Product product,
   int quantity, {
   required bool uniqueName,
+  String? fromAddress,
 }) async {
   final cells = await api.cells();
   if (!matchesOrganizerLayout(cells)) {
     throw const WarehouseApiException(
       'Схема склада отличается от схемы организаторов.',
     );
+  }
+  if (fromAddress != null &&
+      !cells.any((cell) => cell.address == fromAddress)) {
+    throw const WarehouseApiException('Выберите исходную ячейку на карте.');
   }
   final tasks = await api.tasks(openOnly: true);
   final incoming = <String, int>{};
@@ -48,7 +53,9 @@ Future<({PlacementAdvice plan, String basis})?> suggestOperatorPlacement(
         cells.skip(i).take(5).map((cell) async {
           final List<CellItem> items;
           try {
-            items = cell.occupied ? await api.cellItems(cell.address) : [];
+            items = cell.occupied || cell.address == fromAddress
+                ? await api.cellItems(cell.address)
+                : [];
           } on WarehouseApiException catch (error) {
             throw WarehouseApiException(
               'Не удалось сверить остатки в ячейке ${cell.address}. ${error.message}',
@@ -69,6 +76,13 @@ Future<({PlacementAdvice plan, String basis})?> suggestOperatorPlacement(
           );
         }),
       ),
+    );
+  }
+  final source = slots.where((slot) => slot.address == fromAddress).firstOrNull;
+  if (source != null && source.stock < quantity) {
+    throw WarehouseApiException(
+      'В ячейке ${source.address} доступно ${source.stock} шт. Уменьшите количество.',
+      code: 'SOURCE_INSUFFICIENT_STOCK',
     );
   }
 
@@ -110,6 +124,23 @@ Future<({PlacementAdvice plan, String basis})?> suggestOperatorPlacement(
           : 'Прогноз по последним 24 часам: ${history.length} отборов.';
     }
   }
-  final plan = recommendPlacement(slots, quantity, demand, allowSplit: false);
+  if (source != null) {
+    final remaining = source.stock - quantity;
+    final planned = demand
+        .where((order) => order.address == source.address)
+        .fold(0, (sum, order) => sum + order.quantity);
+    basis += ' После перемещения в ${source.address} останется $remaining шт.';
+    if (planned > remaining) {
+      basis +=
+          ' Внимание: для открытых заданий по этой ячейке требуется $planned шт.';
+    }
+  }
+  final plan = recommendPlacement(
+    slots,
+    quantity,
+    demand,
+    allowSplit: false,
+    fromAddress: fromAddress,
+  );
   return plan == null ? null : (plan: plan, basis: basis);
 }

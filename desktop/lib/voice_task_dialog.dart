@@ -6,16 +6,21 @@ import 'package:speech_to_text/speech_to_text.dart';
 
 import 'voice_task.dart';
 import 'warehouse.dart';
+import 'warehouse_api.dart';
 
 class VoiceTaskDialog extends StatefulWidget {
   const VoiceTaskDialog({
     super.key,
     required this.products,
     required this.cells,
+    required this.api,
+    this.defaultSource,
   });
 
   final List<Product> products;
   final List<WarehouseCell> cells;
+  final WarehouseApi api;
+  final String? defaultSource;
 
   @override
   State<VoiceTaskDialog> createState() => _VoiceTaskDialogState();
@@ -28,6 +33,19 @@ class _VoiceTaskDialogState extends State<VoiceTaskDialog> {
   bool _busy = false;
   bool _listening = false;
   String? _error;
+  List<VoiceTaskMatch> _matches = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _text.addListener(() {
+      if (_matches.isEmpty && _error == null) return;
+      setState(() {
+        _matches = const [];
+        _error = null;
+      });
+    });
+  }
 
   Future<void> _record() async {
     if (_listening) {
@@ -38,6 +56,7 @@ class _VoiceTaskDialogState extends State<VoiceTaskDialog> {
     setState(() {
       _busy = true;
       _error = null;
+      _matches = const [];
     });
     try {
       final ready = await _speech.initialize();
@@ -112,14 +131,41 @@ class _VoiceTaskDialogState extends State<VoiceTaskDialog> {
     super.dispose();
   }
 
-  void _apply() {
+  Future<void> _apply() async {
+    final text = _text.text;
+    setState(() {
+      _busy = true;
+      _matches = const [];
+      _error = null;
+    });
     try {
-      Navigator.pop(
-        context,
-        parseVoiceTask(_text.text, widget.products, widget.cells),
+      final matches = await resolveVoiceTask(
+        text,
+        widget.products,
+        widget.cells,
+        readCell: widget.api.cellItems,
+        defaultSource: widget.defaultSource,
       );
-    } on FormatException catch (error) {
-      setState(() => _error = error.message);
+      if (!mounted || text != _text.text) return;
+      if (matches.length == 1) {
+        Navigator.pop(context, matches.single.task);
+        return;
+      }
+      setState(() {
+        _matches = matches;
+        _error = null;
+      });
+    } on Object catch (error) {
+      if (!mounted || text != _text.text) return;
+      setState(
+        () => _error = switch (error) {
+          FormatException(:final message) ||
+          WarehouseApiException(:final message) => message,
+          _ => 'Не удалось прочитать содержимое ячейки.',
+        },
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -165,6 +211,19 @@ class _VoiceTaskDialogState extends State<VoiceTaskDialog> {
               error,
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
+          if (_matches.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text('Выберите товар'),
+            for (final (product: product, task: task) in _matches)
+              ListTile(
+                title: Text(product.name),
+                subtitle: switch (product.category ?? product.barcode) {
+                  final detail? => Text(detail),
+                  null => null,
+                },
+                onTap: () => Navigator.pop(context, task),
+              ),
+          ],
         ],
       ),
     ),

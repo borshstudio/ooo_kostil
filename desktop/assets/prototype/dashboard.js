@@ -27,8 +27,9 @@ function renderDashboard() {
   const operations = useMock ? [] : dashboard.operations;
   const open = tasks?.filter(task => task.status === 'active');
   const occupied = cells?.filter(cell => cell.occupied).length;
-  const period = Number(dash('period').value);
-  const cutoff = period ? Date.now() - period * 86400000 : 0;
+  const period = dash('period').value;
+  const midnight = new Date().setHours(0,0,0,0);
+  const cutoff = period === 'today' ? midnight : period === '0' ? 0 : Date.now() - Number(period) * dayMs;
   const inPeriod = operations?.filter(op => Date.parse(op.completedAt) >= cutoff);
   const updatedAt = [...dashboard.updated.values()];
   dash('status').textContent = useMock
@@ -37,7 +38,6 @@ function renderDashboard() {
       ? 'Данные 1С · обновлено ' + dateTime.format(Math.min(...updatedAt))
       : 'Ожидание данных 1С…';
   dash('error').textContent = [...dashboard.errors.values()].join(' ');
-  const midnight = new Date().setHours(0,0,0,0);
   const today = operations?.filter(op => Date.parse(op.completedAt) >= midnight);
   const reserve = reserveAddresses(cells);
   const reservePicks = operations && reserve ? operations.filter(op =>
@@ -47,7 +47,7 @@ function renderDashboard() {
     statLink('Открытые задания',open?.length,'tasks'),
     statLink('Операции сегодня',today?.length,'today'),
     statLink('Свободные ячейки',cells ? cells.length - occupied : null,'zones'),
-    statLink('Отборы из резерва · 7 дней',reservePicks,'reserve'),
+    statLink('Отборы из резерва · 7 дней',reservePicks),
   ].join('');
 
   renderAnalytics();

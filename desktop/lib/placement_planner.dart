@@ -131,19 +131,28 @@ PlacementAdvice? recommendPlacement(
   int quantity,
   List<PickDemand> demand, {
   bool allowSplit = true,
+  String? fromAddress,
 }) {
   if (quantity <= 0) return null;
-  final eligible = slots.where((s) => s.room > 0).toList()
+  final byAddress = {for (final slot in slots) slot.address: slot};
+  final source = byAddress[fromAddress];
+  if (fromAddress != null && (source == null || source.stock < quantity)) {
+    return null;
+  }
+  final eligible = slots.where((s) => s.room > 0 && s != source).toList()
     ..sort((a, b) {
       final size = b.room.compareTo(a.room);
       return size == 0 ? a.address.compareTo(b.address) : size;
     });
-  final byAddress = {for (final slot in slots) slot.address: slot};
   final accessibleStock = slots
       .where((s) => s.pickFace && !s.high)
       .fold(0, (total, s) => total + s.stock);
+  final leavingPickFace = source != null && source.pickFace && !source.high
+      ? quantity
+      : 0;
   final needed =
-      demand.fold(0, (total, d) => total + d.quantity) - accessibleStock;
+      demand.fold(0, (total, d) => total + d.quantity) -
+      (accessibleStock - leavingPickFace);
   PlacementAdvice? best;
   PlacementAdvice? second;
   final evaluated = <String>{};
@@ -170,9 +179,10 @@ PlacementAdvice? recommendPlacement(
         ..sort();
       if (!evaluated.add(parts.join('|'))) continue;
       final stock = {for (final slot in slots) slot.address: slot.stock};
-      var high = 0,
+      if (source != null) stock[source.address] = source.stock - quantity;
+      var high = source?.high == true ? 1 : 0,
           reserve = 0,
-          visits = moves.length,
+          visits = moves.length + (source == null ? 0 : 1),
           missed = 0,
           opened = 0,
           faces = 0;

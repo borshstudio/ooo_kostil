@@ -27,6 +27,7 @@ flutter:
     - assets/prototype/analytics.js
     - assets/categories/category-sheet.jpg
     - assets/prototype/live.js
+    - assets/prototype/voice_assistant.js
     - assets/prototype/choices.js
     - assets/prototype/rack_scene.js
     - packages/ui_kit/warehouse.css

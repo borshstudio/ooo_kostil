@@ -1,22 +1,4 @@
 /* Operator adapter for the screens in index.html. */
-const requests = new Map();
-let nextRequest = 0;
-window.receiveWarehouseResponse = data => {
-  const request = requests.get(data.id);
-  if (!request) return;
-  requests.delete(data.id);
-  if (data.error) request.reject(Object.assign(new Error(data.error), {code:data.code, uncertain:data.uncertain}));
-  else request.resolve(data.result);
-};
-
-function callHost(action, args = {}) {
-  const id = ++nextRequest;
-  return new Promise((resolve, reject) => {
-    requests.set(id, {resolve, reject});
-    sendWarehouseRequest({id, action, ...args});
-  });
-}
-
 const byId = id => document.getElementById(id);
 const service = document.createElement('input');
 service.className = 'inp';
@@ -77,20 +59,6 @@ body(8).querySelector('h2').textContent = 'Новое задание';
 orderSubmit.textContent = 'Создать задание';
 const search = document.createElement('div');
 search.className = 'map-search';
-search.innerHTML = `<label class="fl" for="live-product">Товар на карте</label>
-  <div class="map-search-actions">
-    <select id="live-product"></select>
-    <div class="map-filter">
-      <button class="btn ghost" type="button" id="map-filter-toggle" aria-expanded="false" aria-controls="map-filter-panel">
-        <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16M7 12h10m-7 7h4"/></svg>
-        <span>Фильтры</span>
-      </button>
-      <div class="map-filter-panel" id="map-filter-panel" hidden>
-        <strong>Категория</strong><div id="map-category-options"></div>
-      </div>
-    </div>
-    <button class="btn ghost" type="button" data-act="clear-product" hidden>Сбросить</button>
-  </div>`;
 byId('mapStats').after(search);
 mapArea().classList.add('live-map');
 const stockPanel = document.createElement('aside');
@@ -106,8 +74,8 @@ let connected = false;
 let session = 0;
 const pendingRefreshes = new Map();
 let manualRefresh = null;
+let rollbackRunning = false;
 let submitting = false;
-let openFormRequest = 0;
 let lastUpdate = null;
 let mapError = '';
 let taskError = '';
@@ -127,21 +95,23 @@ let catalog = null;
 let catalogPending = null;
 let submissionNotice = '';
 let selectedProduct = '';
-const mapProduct = byId('live-product');
-const mapFilter = search.querySelector('.map-filter');
-const mapFilterToggle = byId('map-filter-toggle');
-const mapFilterPanel = byId('map-filter-panel');
-let mapCategory = null;
-let mapVisibleProducts = [];
-const mapChoice = mountChoice(mapProduct, {
-  searchable:true, placeholder:'Название товара или артикул', pageSize:8,
-  onOpen:() => void loadMapProducts(),
-  onVisible:ids => {
-    mapVisibleProducts = ids;
-    if (S.active === 7) requestProductAmounts(ids.length ? 250 : 0);
+const mapSearch = mountProductSearch(search, {
+  prefix:'map', page:7, id:'live-product', label:'Товар на карте',
+  amount:mapProductAmount,
+  onChange(id) {
+    resetStock(id);
+    if (id) void refreshStock(id);
   },
-  optionSuffix: mapProductAmount,
 });
+const dashboardSearch = mountProductSearch(byId('analytics-product-search'), {
+  prefix:'analytics', page:3, id:'analytics-query', label:'Товар',
+  amount:catalogAmount,
+  onChange:renderAnalytics,
+});
+const mapProduct = mapSearch.select;
+const mapChoice = mapSearch.choice;
+const loadMapProducts = mapSearch.load;
+const chooseMapProduct = mapSearch.choose;
 
 const notifyError = error => toast(error.message, true);
 const updated = date => date?.toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit', second:'2-digit'});
@@ -189,19 +159,21 @@ doLogin = async function () {
 };
 
 function disconnect() {
+  closeVoiceAssistant();
+  resetRollbackForm();
   connected = false;
   session++;
   pendingRefreshes.clear();
   manualRefresh = null;
   syncRefreshButtons();
   pendingStock.clear();
-  mapVisibleProducts = [];
   catalogAmountCache.clear();
   clearTimeout(catalogAmountTimer);
   catalogAmountTimer = null;
   catalogLimit = catalogPageSize;
   hideVoice();
   discardTaskDraft();
+  resetFormProductScope();
   chosenAddress = chosenZone = null;
   cellDetails = null;
   cellError = mapError = taskError = submissionNotice = '';
@@ -210,10 +182,11 @@ function disconnect() {
   dashboard.cells = dashboard.tasks = dashboard.operations = null;
   dashboard.updated.clear();
   dashboard.errors.clear();
-  analytics('query').value = '';
-  analytics('product-stock').textContent = '';
   applyCells([]);
   D.orders = [];
+  Object.values(taskSelections).forEach(selection => selection.clear());
+  taskSort = '';
+  closeTaskFilter();
   renderOrders();
   closeOrder();
   catalog = catalogPending = null;
@@ -223,16 +196,87 @@ function disconnect() {
   catalogMessage = '';
   byId('catalog-query').value = '';
   renderProductCatalog();
-  mapCategory = null;
-  setMapFilterOpen(false);
-  renderMapCategoryOptions();
-  mapProduct.replaceChildren(new Option('', ''));
-  mapChoice.refresh();
-  mapProduct.dispatchEvent(new Event('change'));
+  mapSearch.reset();
+  dashboardSearch.reset();
   byId('pass').value = '';
   void callHost('disconnect').catch(notifyError);
   go(1);
 }
+
+const rollbackOpen = byId('rollback-open');
+const rollbackStatus = byId('rollback-status');
+const rollbackForm = byId('rollback-confirm');
+const rollbackWord = byId('rollback-word');
+const rollbackStopped = byId('rollback-stopped');
+const rollbackSubmit = byId('rollback-submit');
+
+function rollbackMessage(message) {
+  rollbackStatus.textContent = message;
+  rollbackStatus.hidden = !message;
+}
+
+function resetRollbackForm() {
+  rollbackForm.hidden = true;
+  rollbackWord.value = '';
+  rollbackStopped.checked = false;
+  rollbackMessage('');
+  rollbackSubmit.disabled = true;
+}
+
+function updateRollbackButton() {
+  rollbackSubmit.disabled = rollbackRunning || !rollbackStopped.checked || rollbackWord.value.trim() !== 'ОТКАТ';
+}
+
+rollbackOpen.addEventListener('click', async () => {
+  rollbackOpen.disabled = true;
+  rollbackMessage('');
+  const currentSession = session;
+  try {
+    const available = await callHost('demoRollbackAvailable');
+    if (session !== currentSession || S.active !== 12) return;
+    if (available) {
+      rollbackForm.hidden = false;
+      rollbackStopped.focus();
+    } else {
+      rollbackMessage('Откат запускается на Windows-компьютере с локальной файловой демобазой и настроенной контрольной копией.');
+    }
+  } catch (error) {
+    if (session === currentSession && S.active === 12) rollbackMessage(error.message);
+  } finally {
+    rollbackOpen.disabled = rollbackRunning;
+  }
+});
+rollbackWord.addEventListener('input', updateRollbackButton);
+rollbackStopped.addEventListener('change', updateRollbackButton);
+byId('rollback-cancel').addEventListener('click', () => {
+  resetRollbackForm();
+  rollbackOpen.focus();
+});
+rollbackForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (rollbackForm.hidden || rollbackSubmit.disabled) return;
+  rollbackRunning = true;
+  closeVoiceAssistant();
+  rollbackOpen.disabled = true;
+  rollbackForm.inert = true;
+  updateRollbackButton();
+  rollbackMessage('Восстанавливаем контрольную копию…');
+  try {
+    await callHost('demoRollback', {
+      confirmation:rollbackWord.value.trim(),
+      publicationStopped:rollbackStopped.checked,
+    });
+    disconnect();
+    toast('Демобаза восстановлена. Запустите публикацию 1С и войдите снова.');
+  } catch (error) {
+    rollbackMessage(error.message);
+  } finally {
+    rollbackRunning = false;
+    rollbackOpen.disabled = false;
+    rollbackForm.inert = false;
+    updateRollbackButton();
+  }
+});
 
 function applyCells(cells) {
   allCells = [...cells].sort((a,b) => a.zone.localeCompare(b.zone) || a.row-b.row || a.column-b.column);
@@ -253,7 +297,7 @@ function applyCells(cells) {
   const fill = total ? Math.round(100 * occupied / total) : 0;
   Object.assign(WHD[0], {total, occupied, fill});
   renderMap();
-  if (S.active === 8 && !submitting) syncDestinationChoices();
+  if (S.active === 8 && !submitting) void refreshSourceChoices();
   if (S.active === 3) renderDashboard();
 }
 
@@ -508,98 +552,145 @@ function populateChoice(select, choice, items, value = select.value, emptyMessag
   choice.refresh(emptyMessage);
 }
 
-function renderMapCategoryOptions() {
-  const selector = byId('map-category-options');
-  const categories = [...new Set((catalog ?? []).map(categoryName))]
-    .sort((a,b) => a.localeCompare(b,'ru'));
-  const all = '<button type="button" data-map-category="" aria-pressed="' +
-    (mapCategory === null) + '">Все категории</button>';
-  renderControls(selector, all + categories.map(name =>
-    `<button type="button" data-map-category="${esc(name)}" data-focus-key="category:${esc(name)}"
-      aria-pressed="${mapCategory === name}">${esc(name)}</button>`).join('') +
-    (catalog === null ? '<p class="mut">Загружаем категории…</p>' : ''));
-  mapFilterToggle.classList.toggle('is-filtered', mapCategory !== null);
-  mapFilterToggle.title = mapCategory ? 'Категория: ' + mapCategory : 'Фильтры товаров';
-  mapFilterToggle.setAttribute('aria-label', mapCategory ? 'Фильтры · ' + mapCategory : 'Фильтры товаров');
-  mapFilterToggle.querySelector('span').textContent = mapCategory ?? 'Фильтры';
-}
+function mountProductSearch(root, {prefix, page, id, label, amount, onChange}) {
+  root.innerHTML = `<label class="fl" for="${id}">${label}</label>
+    <div class="map-search-actions">
+      <select id="${id}"></select>
+      <div class="map-filter">
+        <button class="btn ghost map-filter-toggle" type="button" id="${prefix}-filter-toggle" aria-expanded="false" aria-controls="${prefix}-filter-panel">
+          <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16M7 12h10m-7 7h4"/></svg>
+          <span>Фильтры</span>
+        </button>
+        <div class="map-filter-panel" id="${prefix}-filter-panel" hidden>
+          <strong>Категория</strong><div class="product-category-options"></div>
+        </div>
+      </div>
+      <button class="btn ghost" type="button" data-product-clear hidden>Сбросить</button>
+    </div>`;
+  const select = byId(id);
+  const filter = root.querySelector('.map-filter');
+  const toggle = byId(prefix + '-filter-toggle');
+  const panel = byId(prefix + '-filter-panel');
+  const clear = root.querySelector('[data-product-clear]');
+  let category = null;
+  let visible = [];
+  let loadedProducts = null;
+  const choice = mountChoice(select, {
+    searchable:true, placeholder:'Название товара или артикул', pageSize:8,
+    onOpen:() => void load(),
+    onVisible:ids => {
+      visible = ids;
+      if (S.active === page) requestProductAmounts(ids.length ? 250 : 0);
+    },
+    optionSuffix:amount,
+  });
 
-function setMapFilterOpen(open, restoreFocus = false) {
-  mapFilterPanel.hidden = !open;
-  mapFilterToggle.setAttribute('aria-expanded', String(open));
-  if (restoreFocus) mapFilterToggle.focus();
-}
-
-mapFilterToggle.addEventListener('click', () => {
-  const open = mapFilterPanel.hidden;
-  setMapFilterOpen(open);
-  if (open) {
-    renderMapCategoryOptions();
-    void loadMapProducts().then(renderMapCategoryOptions);
+  function renderCategories() {
+    const categories = [...new Set((catalog ?? []).map(categoryName))]
+      .sort((a,b) => a.localeCompare(b,'ru'));
+    const all = `<button type="button" data-product-category="" aria-pressed="${category === null}">Все категории</button>`;
+    renderControls(panel.querySelector('.product-category-options'), all + categories.map(name =>
+      `<button type="button" data-product-category="${esc(name)}" data-focus-key="category:${esc(name)}"
+        aria-pressed="${name === category}">${esc(name)}</button>`).join('') +
+      (catalog === null ? '<p class="mut">Загружаем категории…</p>' : ''));
+    toggle.classList.toggle('is-filtered', category !== null);
+    toggle.title = category ? 'Категория: ' + category : 'Фильтры товаров';
+    toggle.setAttribute('aria-label', category ? 'Фильтры · ' + category : 'Фильтры товаров');
+    toggle.querySelector('span').textContent = category ?? 'Фильтры';
   }
-});
-mapFilterPanel.addEventListener('click', event => {
-  const option = event.target.closest('[data-map-category]');
-  if (!option) return;
-  mapCategory = option.dataset.mapCategory || null;
-  populateMapProducts(catalog ?? []);
-  if (mapProduct.value !== selectedProduct) mapProduct.dispatchEvent(new Event('change'));
-  setMapFilterOpen(false, true);
-});
-document.addEventListener('pointerdown', event => {
-  if (!mapFilterPanel.hidden && !mapFilter.contains(event.target)) setMapFilterOpen(false);
-});
-mapFilter.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !mapFilterPanel.hidden) {
-    event.preventDefault();
-    event.stopPropagation();
-    setMapFilterOpen(false, true);
-  }
-});
 
-function populateMapProducts(products, message = '') {
-  if (mapCategory !== null && !products.some(item => categoryName(item) === mapCategory)) mapCategory = null;
-  const filtered = mapCategory === null ? products : products.filter(item => categoryName(item) === mapCategory);
-  populateChoice(mapProduct, mapChoice, filtered, mapProduct.value, message);
-  renderMapCategoryOptions();
-}
-
-function chooseMapProduct(productId) {
-  if (!Array.from(mapProduct.options).some(option => option.value === productId)) {
-    if (!catalog?.some(item => item.id === productId)) return;
-    mapCategory = null;
-    populateMapProducts(catalog);
+  function showFilter(open, restoreFocus = false) {
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    if (restoreFocus) toggle.focus();
   }
-  if (mapProduct.value !== productId) {
-    mapProduct.value = productId;
-    mapProduct.dispatchEvent(new Event('change'));
-  }
-}
 
-async function loadMapProducts(force = false) {
-  if (!connected) return;
-  const currentSession = session;
-  if (!catalog) mapChoice.refresh('Загружаем товары…');
-  try {
-    const products = await loadCatalog(force);
-    if (session !== currentSession) return;
-    if (force || mapProduct.options.length <= 1) {
-      populateMapProducts(products, 'В каталоге пока нет товаров');
-      if (mapProduct.value !== selectedProduct) mapProduct.dispatchEvent(new Event('change'));
-    }
-  } catch (error) {
-    if (session === currentSession) {
-      mapChoice.refresh('Каталог недоступен. Закройте список и откройте его снова.');
-      if (force) notifyError(error);
+  function populate(products, message = '') {
+    loadedProducts = products;
+    if (category !== null && !products.some(item => categoryName(item) === category)) category = null;
+    const filtered = category === null ? products : products.filter(item => categoryName(item) === category);
+    const previous = select.value;
+    populateChoice(select, choice, filtered, previous, message);
+    if (select.value !== previous) select.dispatchEvent(new Event('change'));
+    renderCategories();
+  }
+
+  async function load(force = false) {
+    if (!connected) return;
+    const currentSession = session;
+    if (!catalog) choice.refresh('Загружаем товары…');
+    try {
+      const products = await loadCatalog(force);
+      if (session === currentSession && products !== loadedProducts) {
+        populate(products, 'В каталоге пока нет товаров');
+      }
+    } catch (error) {
+      if (session === currentSession) {
+        choice.refresh('Каталог недоступен. Закройте список и откройте его снова.');
+        if (force) notifyError(error);
+      }
     }
   }
-}
 
-mapProduct.addEventListener('change', () => {
-  search.querySelector('[data-act=clear-product]').hidden = !mapProduct.value;
-  resetStock(mapProduct.value);
-  if (selectedProduct) void refreshStock(selectedProduct);
-});
+  toggle.addEventListener('click', () => {
+    const open = panel.hidden;
+    showFilter(open);
+    if (open) {
+      renderCategories();
+      void load().then(renderCategories);
+    }
+  });
+  panel.addEventListener('click', event => {
+    const option = event.target.closest('[data-product-category]');
+    if (!option) return;
+    category = option.dataset.productCategory || null;
+    populate(catalog ?? []);
+    showFilter(false, true);
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!panel.hidden && !filter.contains(event.target)) showFilter(false);
+  });
+  filter.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !panel.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      showFilter(false, true);
+    }
+  });
+  clear.addEventListener('click', () => {
+    select.value = '';
+    select.dispatchEvent(new Event('change'));
+    choice.trigger.focus();
+  });
+  select.addEventListener('change', () => {
+    clear.hidden = !select.value;
+    onChange(select.value);
+    if (page === 3 && S.active === 3) requestProductAmounts();
+  });
+
+  return {
+    select, choice, load,
+    get visible() { return visible; },
+    closeFilter:() => showFilter(false),
+    choose(productId) {
+      if (![...select.options].some(option => option.value === productId)) {
+        if (!catalog?.some(item => item.id === productId)) return;
+        category = null;
+        populate(catalog);
+      }
+      if (select.value !== productId) {
+        select.value = productId;
+        select.dispatchEvent(new Event('change'));
+      }
+    },
+    reset() {
+      category = null;
+      visible = [];
+      showFilter(false);
+      populate([]);
+    },
+  };
+}
 
 function positiveStock(productId) {
   if (pendingStock.has(productId)) return pendingStock.get(productId);
@@ -642,13 +733,23 @@ async function selectCellProduct(productId) {
   byId('stock-details').open = true;
 }
 
-const orderStatus = order => order.status === 'active' ? (order.employeeId ? 'В работе' : 'Свободно') : ST[order.status][1];
+const orderStatus = order => order.status === 'active' ? (order.assignmentId || order.employeeId ? 'В работе' : 'Свободно') : ST[order.status][1];
 const orderEmployee = order => order.employeeName || (order.status === 'active' ? 'Не назначен' : 'Не указан');
 const taskNotice = document.createElement('p');
 taskNotice.className = 'dashnotice';
 taskNotice.setAttribute('role','status');
 byId('ordTabs').before(taskNotice);
-orderHead.innerHTML = '<span>Номер</span><span>Операция</span><span>Товар</span><span class="numeric">План, шт.</span><span>Маршрут</span><span class="numeric">Факт, шт.</span><span>Исполнитель</span><span>Статус</span>';
+const taskColumnNames = {type:'Операция', product:'Товар', from:'Откуда', to:'Куда'};
+const taskSelections = {type:new Set(), from:new Set(), to:new Set()};
+const taskSortOptions = [['', 'Без сортировки'], ['asc', 'По возрастанию (А–Я)'], ['desc', 'По убыванию (Я–А)']];
+const taskCollator = new Intl.Collator('ru', {numeric:true, sensitivity:'base'});
+let taskSort = '';
+let taskFilterColumn = null;
+const taskColumn = key => `<button class="task-column" type="button" data-task-column="${key}"
+    aria-expanded="false" aria-controls="task-column-filter">${taskColumnNames[key]}<span aria-hidden="true">⌄</span></button>`;
+orderHead.innerHTML = `<span>Номер</span>${taskColumn('type')}${taskColumn('product')}
+  <span class="numeric">План, шт.</span>${taskColumn('from')}${taskColumn('to')}
+  <span class="numeric">Факт, шт.</span><span>Исполнитель</span><span>Статус</span>`;
 const taskTable = document.createElement('div');
 taskTable.className = 'task-table scroll';
 taskTable.setAttribute('role', 'group');
@@ -657,6 +758,107 @@ orderHead.before(taskTable);
 const orderList = byId('ordList');
 orderList.classList.remove('scroll');
 taskTable.append(orderHead, orderList);
+const taskFilterPanel = document.createElement('div');
+taskFilterPanel.id = 'task-column-filter';
+taskFilterPanel.className = 'task-column-filter scroll';
+taskFilterPanel.setAttribute('role', 'group');
+taskFilterPanel.hidden = true;
+document.body.append(taskFilterPanel);
+
+function syncTaskColumnButtons() {
+  for (const button of orderHead.querySelectorAll('[data-task-column]')) {
+    const key = button.dataset.taskColumn;
+    const count = taskSelections[key]?.size ?? 0;
+    const sort = key === 'product' ? taskSort : '';
+    button.setAttribute('aria-expanded', String(key === taskFilterColumn));
+    button.classList.toggle('is-filtered', Boolean(count || sort));
+    button.lastElementChild.textContent = count || {asc:'↑', desc:'↓'}[sort] || '⌄';
+    const state = count ? `выбрано ${count}` : sort ? taskSortOptions.find(([value]) => value === sort)[1] : '';
+    button.setAttribute('aria-label', [taskColumnNames[key], state].filter(Boolean).join(', '));
+  }
+}
+
+function renderTaskFilter() {
+  const key = taskFilterColumn;
+  const selection = taskSelections[key];
+  const values = key === 'type' ? ['Размещение', 'Перемещение', 'Отбор']
+    : key === 'product' ? [] : ['', ...new Set([
+      ...allCells.map(cell => cell.address),
+      ...D.orders.map(order => order[key]).filter(Boolean),
+      ...[...selection].filter(Boolean),
+    ])].sort((a,b) => taskCollator.compare(a,b));
+  const options = selection ? values.map(value => [value, value || 'Без ячейки']) : taskSortOptions;
+  renderControls(taskFilterPanel, `<div class="task-filter-head">
+    <strong>${taskColumnNames[key]}</strong>
+    ${selection ? '<button type="button" class="task-filter-reset" data-focus-key="reset">Сбросить</button>' : ''}
+    </div>${options.map(([value, label]) => `<label class="task-filter-option">
+      <input type="${selection ? 'checkbox' : 'radio'}" name="task-column-option" value="${esc(value)}"
+        data-focus-key="option:${esc(value)}" ${(selection ? selection.has(value) : taskSort === value) ? 'checked' : ''}>
+      <span>${esc(label)}</span>
+    </label>`).join('')}`);
+}
+
+function closeTaskFilter(returnFocus = false) {
+  if (!taskFilterColumn) return;
+  const button = orderHead.querySelector(`[data-task-column="${taskFilterColumn}"]`);
+  taskFilterColumn = null;
+  taskFilterPanel.hidden = true;
+  syncTaskColumnButtons();
+  if (returnFocus) button.focus({preventScroll:true});
+}
+
+orderHead.addEventListener('click', event => {
+  const button = event.target.closest('[data-task-column]');
+  if (!button) return;
+  const key = button.dataset.taskColumn;
+  if (taskFilterColumn === key) {
+    closeTaskFilter(true);
+    return;
+  }
+  taskFilterColumn = key;
+  taskFilterPanel.hidden = false;
+  taskFilterPanel.setAttribute('aria-label', taskColumnNames[key]);
+  renderTaskFilter();
+  syncTaskColumnButtons();
+  const rect = button.getBoundingClientRect();
+  const heightBelow = window.innerHeight - rect.bottom;
+  const opensAbove = heightBelow < 180 && rect.top > heightBelow;
+  const margin = 8;
+  taskFilterPanel.style.left = `${Math.max(margin, Math.min(rect.left, window.innerWidth - taskFilterPanel.offsetWidth - margin))}px`;
+  taskFilterPanel.style.maxHeight = `${Math.min(290, (opensAbove ? rect.top : heightBelow) - 2 * margin)}px`;
+  taskFilterPanel.style.top = opensAbove ? 'auto' : `${rect.bottom + margin}px`;
+  taskFilterPanel.style.bottom = opensAbove ? `${window.innerHeight - rect.top + margin}px` : 'auto';
+  taskFilterPanel.scrollTop = 0;
+  (taskFilterPanel.querySelector('input:checked') || taskFilterPanel.querySelector('input'))?.focus({preventScroll:true});
+});
+
+taskFilterPanel.addEventListener('change', ({target:input}) => {
+  const selection = taskSelections[taskFilterColumn];
+  if (selection) {
+    if (input.checked) selection.add(input.value);
+    else selection.delete(input.value);
+  } else {
+    taskSort = input.value;
+  }
+  renderOrders();
+});
+taskFilterPanel.addEventListener('click', event => {
+  if (!event.target.closest('.task-filter-reset')) return;
+  taskSelections[taskFilterColumn].clear();
+  renderOrders();
+});
+document.addEventListener('pointerdown', event => {
+  if (!taskFilterPanel.contains(event.target) && !event.target.closest('[data-task-column]')) closeTaskFilter();
+});
+document.addEventListener('keydown', event => {
+  if (taskFilterColumn && event.key === 'Escape') {
+    event.preventDefault();
+    closeTaskFilter(true);
+  }
+});
+taskTable.addEventListener('scroll', () => closeTaskFilter());
+window.addEventListener('resize', () => closeTaskFilter());
+
 renderOrders = function () {
   const filters = [['active','Активные'], ['done','Выполненные']];
   renderControls(byId('ordTabs'), filters.map(([key,label]) =>
@@ -664,17 +866,29 @@ renderOrders = function () {
   ).join(''));
   statusText(taskNotice, submissionNotice);
   byId('ordSub').textContent = taskError || (S.ordTab === 'done' ? 'Выполненные задания 1С' : 'Активные задания 1С');
-  const orders = D.orders.filter(o => o.status === S.ordTab);
+  syncTaskColumnButtons();
+  if (taskFilterColumn) renderTaskFilter();
+  const inTab = D.orders.filter(o => o.status === S.ordTab);
+  const orders = inTab.filter(order => Object.entries(taskSelections).every(([key, selection]) =>
+    !selection.size || selection.has(order[key] ?? '')));
+  if (taskSort) {
+    orders.sort((a,b) => taskCollator.compare(a.product, b.product) * (taskSort === 'asc' ? 1 : -1));
+  } else if (S.ordTab === 'active') {
+    orders.sort((a,b) => Number(Boolean(b.urgent)) - Number(Boolean(a.urgent)));
+  }
   renderControls(byId('ordList'), orders.length ? orders.map(o =>
     `<button type="button" class="row live-order-row" data-act="ord-open" data-id="${esc(o.id)}" data-focus-key="order:${esc(o.id)}">
       <span class="task-number" title="${esc(o.id)}">${esc(taskNumber(o.id))}</span><span class="b">${esc(o.type)}</span>
-      <span>${esc(o.product)}</span><span class="numeric">${formatCount(o.qty)}</span><span class="mut">${esc(route(o))}</span>
+      <span>${esc(o.product)}</span><span class="numeric">${formatCount(o.qty)}</span>
+      <span class="mut">${esc(o.from || '—')}</span><span class="mut">${esc(o.to || '—')}</span>
       <span class="numeric">${o.actual == null ? '—' : formatCount(o.actual)}</span>
-      <span class="order-employee ${o.employeeId ? '' : 'mut'}">${esc(orderEmployee(o))}</span><span><i class="badge ${ST[o.status][0]}">${orderStatus(o)}</i></span>
+      <span class="order-employee ${o.employeeId ? '' : 'mut'}">${esc(orderEmployee(o))}</span>
+      <span class="task-status"><i class="badge ${ST[o.status][0]}">${orderStatus(o)}</i>${o.urgent ? urgentBadge : ''}</span>
     </button>`
-  ).join('') : '<div class="empty">Заданий в этой категории нет</div>');
+  ).join('') : `<div class="empty">${inTab.length ? 'По выбранным фильтрам заданий нет' : 'Заданий в этой категории нет'}</div>`);
 };
-const route = o => [o.from, o.to].filter(Boolean).join(' → ') || '—';
+const urgentBadge = '<i class="badge task-urgent-badge">Срочно</i>';
+
 function formatTaskDuration(startedAt, completedAt) {
   const started = Date.parse(startedAt);
   const completed = Date.parse(completedAt);
@@ -701,7 +915,7 @@ openOrder = function (id) {
   const durationText = duration ?? (o.startedAt ? 'Время выполнения недоступно' : 'Время начала не зафиксировано');
   renderControls(modal, `<div class="modal" role="dialog" aria-modal="true" aria-label="Складское задание">
     <div class="mhead"><div><h3>Задание ${esc(taskNumber(o.id))}</h3>
-      <span class="badge ${ST[o.status][0]}">${orderStatus(o)}</span></div>
+      <span class="task-card-status"><span class="badge ${ST[o.status][0]}">${orderStatus(o)}</span>${o.urgent ? urgentBadge : ''}</span></div>
     <button class="xbtn" data-act="om-close" data-focus-key="order-close-icon" aria-label="Закрыть">${ic('x')}</button></div>
     <div class="grid2">
       <div><label class="fl">Операция</label>${esc(o.type)}</div><div><label class="fl">Товар</label>${esc(o.product)}</div>
@@ -722,15 +936,21 @@ openOrder = function (id) {
 
 };
 
-const orderField = (id, label, element) => `<div class="task-field"><label for="${id}" class="fl">${label}</label>${element}
+const orderField = (id, label, element) => `<div class="task-field" data-field="${id}"><label for="${id}" class="fl">${label}</label>${element}
   <p class="field-error" id="${id}-error" hidden></p></div>`;
+orderFields.classList.add('task-fields');
 orderFields.innerHTML = [
   orderField('live-type', 'Операция', '<select id="live-type" class="inp"><option value="PUTAWAY">Размещение</option><option value="MOVE">Перемещение</option><option value="PICK">Отбор</option></select>'),
   orderField('live-order-product', 'Товар', '<select id="live-order-product" class="inp"></select>'),
+  orderField('live-from', 'Откуда', '<select id="live-from" class="inp"></select>'),
+  orderField('live-to', 'Куда', '<select id="live-to" class="inp"></select>'),
   orderField('live-qty', 'Количество, шт.', '<input id="live-qty" class="inp" type="number" min="1" max="999999999" step="1" placeholder="Введите количество">'),
-  '<div class="task-addresses full">' + orderField('live-from', 'Откуда', '<select id="live-from" class="inp"></select>') +
-  orderField('live-to', 'Куда', '<select id="live-to" class="inp"></select>') + '</div>'
+  `<div class="task-draft-actions">
+    <button class="btn ghost" type="button" data-act="placement-task">Подобрать адрес</button>
+    <label class="task-urgent-option"><input type="checkbox" id="live-urgent">Срочное задание</label>
+  </div>`
 ].join('');
+const urgentField = byId('live-urgent');
 const typeChoice = mountChoice(byId('live-type'));
 const productChoice = mountChoice(byId('live-order-product'), {
   searchable:true, placeholder:'Название товара или артикул', onOpen:() => void loadFormProducts(),
@@ -749,17 +969,12 @@ const taskFormTools = document.createElement('div');
 taskFormTools.className = 'tabs task-tools';
 taskFormTools.innerHTML = '<button class="btn ghost" type="button" data-act="voice-task">Заполнить голосом</button>';
 orderFields.before(taskFormTools);
-const placementButton = document.createElement('button');
-placementButton.className = 'btn ghost';
-placementButton.type = 'button';
-placementButton.dataset.act = 'placement-task';
-placementButton.textContent = 'Подобрать адрес';
-byId('live-to').parentElement.append(placementButton);
+const placementButton = orderFields.querySelector('[data-act=placement-task]');
 const adviceBox = document.createElement('div');
 adviceBox.className = 'total placement-advice';
 adviceBox.hidden = true;
 adviceBox.setAttribute('aria-live', 'polite');
-orderFields.parentElement.append(adviceBox);
+body(8).querySelector('.formactions').before(adviceBox);
 const formNotice = document.createElement('p');
 formNotice.className = 'dashnotice';
 formNotice.setAttribute('role', 'status');
@@ -779,6 +994,10 @@ voiceDialog.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria
     : 'Нажмите Win + H и продиктуйте команду. Можно ввести её вручную.'}<br>
     Пример: «Разместить десять коробок упаковочных в А один один».</p>
   <p class="dashnotice" id="voice-error" role="status"></p>
+  <div id="voice-matches" class="voice-matches" hidden>
+    <p id="voice-matches-label">Выберите товар</p>
+    <ul class="scroll" aria-labelledby="voice-matches-label"></ul>
+  </div>
   <div class="mfoot"><button class="btn" data-act="apply-voice">Заполнить форму</button><button class="btn ghost" data-act="close-voice">Отмена</button></div>
 </div>`;
 body(8).append(voiceDialog);
@@ -786,14 +1005,18 @@ let suggestion = null;
 let adviceRevision = 0;
 let readingVoice = false;
 let voiceRevision = 0;
+let voiceMatches = [];
 let draftDirty = false;
 let formOrigin = 5;
-let initialTaskProduct = '';
+let preferredTaskProduct = '';
 let formCell = '';
-let sourceRevision = 0;
-let sourceProductId = '';
-let sourcePositions = new Map();
-let sourceMessage = '';
+let formProductsSource = null;
+let formProductsLoaded = false;
+let formProductsRequest = null;
+let formProductOptionsKey = '';
+let sourceItems = new Map();
+let sourceHints = null;
+let formProductMessage = '';
 let sourceOptionsKey = '';
 let destinationOptionsKey = '';
 const formTriggers = {
@@ -817,18 +1040,20 @@ function setFieldError(id, message = '') {
 
 function discardTaskDraft() {
   draftDirty = false;
+  urgentField.checked = false;
   for (const id of Object.keys(formTriggers)) setFieldError(id);
 }
 
 function validateTask({productId, quantity, from, to}) {
-  const available = sourcePositions.get(from);
+  const available = sourceAvailability(from);
   const errors = {
     'live-order-product': productId ? '' : 'Выберите товар.',
     'live-qty': !Number.isInteger(quantity) || quantity < 1 || quantity > 999999999
       ? 'Укажите целое количество от 1 до 999 999 999.'
-      : available != null && quantity > available
+      : available > 0 && quantity > available
         ? `В ячейке ${from} доступно ${formatCount(available)} шт. Уменьшите количество.` : '',
-    'live-from': from === '' ? 'Выберите ячейку источника.' : '',
+    'live-from': from === '' ? 'Выберите ячейку источника.'
+      : available === 0 ? 'Выберите ячейку с остатком этого товара.' : '',
     'live-to': to === '' ? 'Выберите ячейку назначения.' : from && from === to ? 'Выберите другую ячейку назначения.' : ''
   };
   for (const [id, message] of Object.entries(errors)) setFieldError(id, message);
@@ -848,15 +1073,29 @@ for (const [id, trigger] of Object.entries(formTriggers)) {
     setFieldError(id);
   });
 }
+urgentField.addEventListener('change', () => { draftDirty = true; });
 
 function renderSourceStatus() {
-  const available = sourcePositions.get(byId('live-from').value);
-  statusText(sourceStatus, available == null ? sourceMessage : `В ячейке доступно ${formatCount(available)} шт.`);
+  const address = formSource();
+  const available = sourceAvailability(address);
+  statusText(sourceStatus, available != null ? `В ячейке доступно ${formatCount(available)} шт.`
+    : address ? formProductMessage : 'Выберите исходную ячейку.');
+}
+
+function formSource() {
+  return byId('live-type').value === 'PUTAWAY' ? '' : byId('live-from').value;
+}
+
+function sourceAvailability(address) {
+  const productId = byId('live-order-product').value;
+  if (address && productId && formProductsLoaded && address === formProductsSource) {
+    return sourceItems.get(productId)?.quantity ?? 0;
+  }
 }
 
 function syncDestinationChoices(value = byId('live-to').value) {
   const to = byId('live-to');
-  const source = byId('live-from').value;
+  const source = byId('live-type').value === 'MOVE' ? byId('live-from').value : '';
   const cells = allCells.filter(cell => cell.address !== source)
     .map(cell => ({id:cell.address, name:cell.address}));
   const key = JSON.stringify(cells);
@@ -870,54 +1109,46 @@ function syncDestinationChoices(value = byId('live-to').value) {
   }
 }
 
-function setSourceChoices(positions, message, value) {
+function syncSourceChoices(address) {
   const from = byId('live-from');
-  sourcePositions = positions;
-  sourceMessage = message;
-  const cells = [...sourcePositions].map(([address, quantity]) =>
-    ({id:address, name:`${address} · ${formatCount(quantity)} шт.`, search:address}));
-  const key = JSON.stringify([cells, message]);
+  const product = byId('live-order-product').value;
+  const hints = sourceHints?.productId === product ? sourceHints.positions : null;
+  const cells = byId('live-type').value === 'PUTAWAY' ? [] : allCells.map(cell => ({
+    id:cell.address, occupied:cell.occupied,
+    quantity:cell.address === address ? sourceAvailability(address) ?? hints?.get(address) : hints?.get(cell.address),
+  })).sort((a,b) => Number(Boolean(b.quantity)) - Number(Boolean(a.quantity)) || Number(b.occupied) - Number(a.occupied))
+    .map(cell => ({id:cell.id, search:cell.id,
+      name:cell.quantity ? `${cell.id} · ${formatCount(cell.quantity)} шт.` : cell.id}));
+  const key = JSON.stringify(cells);
   if (key !== sourceOptionsKey) {
     sourceOptionsKey = key;
-    populateChoice(from, fromChoice, cells, value, message);
-  } else if (value !== from.value) {
-    from.value = sourcePositions.has(value) ? value : '';
+    populateChoice(from, fromChoice, cells, address, 'Нет доступных ячеек.');
+  } else if (address !== from.value) {
+    from.value = cells.some(cell => cell.id === address) ? address : '';
     fromChoice.sync();
   }
-  renderSourceStatus();
   syncDestinationChoices();
-}
-
-function showSourceStock(stock, preferred) {
-  const positions = new Map(allCells.filter(cell => stock.has(cell.address))
-    .map(cell => [cell.address, stock.get(cell.address)]));
-  const previous = byId('live-from').value;
-  setSourceChoices(positions, positions.size ? 'Показаны ячейки с остатком этого товара.' :
-    'Нет доступных ячеек с остатком этого товара.', preferred || previous);
-  if (previous && !preferred && !positions.has(previous)) {
-    setFieldError('live-from', `В ячейке ${previous} больше нет доступного остатка. Выберите другой адрес.`);
-  }
+  renderSourceStatus();
 }
 
 async function refreshSourceChoices(preferred, reload = false) {
-  const productId = byId('live-type').value === 'PUTAWAY' ? '' : byId('live-order-product').value;
-  if (sourceOptionsKey && productId === sourceProductId && (!productId || (!preferred && !reload))) return;
-  const revision = ++sourceRevision;
   const currentSession = session;
-  if (!productId || productId !== sourceProductId) {
-    sourceProductId = productId;
-    setFieldError('live-from');
-    setFieldError('live-qty');
-    setSourceChoices(new Map(), productId ? 'Проверяем остатки…' : 'Сначала выберите товар.', '');
-  }
-  if (!productId) return;
+  const requiresSource = byId('live-type').value !== 'PUTAWAY';
+  const address = requiresSource ? (preferred ?? (formSource() || formCell)) : '';
+  syncSourceChoices(address);
+  await loadFormProducts(reload && Boolean(formSource()));
+  const productId = byId('live-order-product').value;
+  if (currentSession !== session || S.active !== 8 || !requiresSource || formSource() || !productId ||
+      byId('live-type').value === 'PUTAWAY' ||
+      (!reload && sourceHints?.productId === productId)) return;
   try {
-    const stock = await positiveStock(productId);
-    if (revision !== sourceRevision || session !== currentSession) return;
-    showSourceStock(stock, preferred);
-  } catch (error) {
-    if (revision !== sourceRevision || session !== currentSession) return;
-    setSourceChoices(new Map(), `Не удалось проверить остатки. ${error.message}`, '');
+    const positions = await positiveStock(productId);
+    if (currentSession !== session || S.active !== 8 || formSource() ||
+        productId !== byId('live-order-product').value || byId('live-type').value === 'PUTAWAY') return;
+    sourceHints = {productId, positions};
+    syncSourceChoices('');
+  } catch (_) {
+    // The operator can still choose an address from the warehouse map.
   }
 }
 
@@ -932,24 +1163,29 @@ const updateAddressFields = () => {
   orderFields.dataset.type = type;
   byId('live-from').parentElement.hidden = type === 'PUTAWAY';
   byId('live-to').parentElement.hidden = type === 'PICK';
-  placementButton.hidden = type !== 'PUTAWAY';
+  placementButton.hidden = type === 'PICK';
   for (const id of ['live-from', 'live-to']) setFieldError(id);
   resetAdvice();
 };
 byId('live-type').addEventListener('change', () => {
   draftDirty = true;
   updateAddressFields();
-  void refreshSourceChoices(byId('live-from').value || formCell);
+  void refreshSourceChoices();
+  const destination = byId('live-to').value;
+  syncDestinationChoices(destination || (byId('live-type').value === 'PUTAWAY' ? formCell : ''));
 });
 byId('live-order-product').addEventListener('change', () => {
+  preferredTaskProduct = byId('live-order-product').value;
+  setFieldError('live-qty');
   resetAdvice();
-  void refreshSourceChoices(formCell);
+  void refreshSourceChoices();
 });
 byId('live-from').addEventListener('change', () => {
+  resetAdvice();
   setFieldError('live-qty');
-  renderSourceStatus();
-  syncDestinationChoices();
+  void refreshSourceChoices();
 });
+byId('live-to').addEventListener('change', resetAdvice);
 byId('live-qty').addEventListener('input', resetAdvice);
 updateAddressFields();
 
@@ -960,6 +1196,7 @@ function hideVoice() {
   voiceRevision++;
   voiceDialog.classList.remove('show');
   byId('voice-error').textContent = '';
+  showVoiceMatches([]);
 }
 function showVoice() {
   byId('voice-command').value = '';
@@ -967,6 +1204,11 @@ function showVoice() {
   byId('voice-command').focus();
 }
 handleDialogKeys(voiceDialog, hideVoice);
+byId('voice-command').addEventListener('input', () => {
+  voiceRevision++;
+  byId('voice-error').textContent = '';
+  showVoiceMatches([]);
+});
 voiceDialog.addEventListener('keydown', event => {
   if (event.key === 'Enter' && event.ctrlKey) {
     event.preventDefault();
@@ -977,65 +1219,102 @@ voiceDialog.addEventListener('click', event => {
   if (event.target === voiceDialog) hideVoice();
 });
 
-async function applyVoice() {
+function showVoiceMatches(matches) {
+  voiceMatches = matches;
+  const panel = byId('voice-matches');
+  panel.hidden = !matches.length;
+  const list = panel.querySelector('ul');
+  list.innerHTML = matches.map((item, index) => {
+    const sameName = matches.some(other => other !== item && other.name === item.name);
+    const detail = sameName ? item.barcode || item.category : item.category;
+    return `<li><button type="button" class="btn ghost" data-act="choose-voice-product" data-index="${index}">
+      <span>${esc(item.name)}</span>${detail ? `<small>${esc(detail)}</small>` : ''}
+    </button></li>`;
+  }).join('');
+}
+
+async function runVoiceRequest(work) {
   if (readingVoice) return;
-  const text = byId('voice-command').value.trim();
-  if (!text) {
-    byId('voice-error').textContent = 'Произнесите или введите команду.';
-    return;
-  }
   const revision = voiceRevision;
+  const isCurrent = () => revision === voiceRevision && S.active === 8;
   readingVoice = true;
   const apply = voiceDialog.querySelector('[data-act=apply-voice]');
   apply.disabled = true;
+  byId('voice-error').textContent = '';
   try {
-    const draft = await callHost('voiceTask', {text});
-    const draftStock = draft.from ? await positiveStock(draft.productId) : null;
-    if (revision !== voiceRevision || S.active !== 8) return;
-    if (!catalog?.some(product => product.id === draft.productId)) {
-      throw new Error('Товар отсутствует в списке. Откройте форму заново.');
-    }
-    byId('live-type').value = draft.type;
-    byId('live-order-product').value = draft.productId;
-    byId('live-qty').value = draft.quantity;
-    updateAddressFields();
-    for (const id of Object.keys(formTriggers)) setFieldError(id);
-    if (draftStock) {
-      sourceRevision++;
-      sourceProductId = draft.productId;
-      showSourceStock(draftStock, draft.from);
-    } else await refreshSourceChoices();
-    syncDestinationChoices(draft.to ?? '');
-    syncTaskChoices();
-    if (draft.from && !byId('live-from').value) {
-      setFieldError('live-from', `В ячейке ${draft.from} не подтверждён остаток этого товара. Проверьте адрес.`);
-    }
-    draftDirty = true;
-    hideVoice();
-    toast('Проверьте заполненные поля перед созданием задания.');
+    await work(isCurrent);
   } catch (error) {
-    if (revision === voiceRevision) byId('voice-error').textContent = error.message;
+    if (isCurrent()) byId('voice-error').textContent = error.message;
   } finally {
     readingVoice = false;
     apply.disabled = false;
   }
 }
 
+function applyVoice() {
+  const text = byId('voice-command').value.trim();
+  if (!text) {
+    byId('voice-error').textContent = 'Произнесите или введите команду.';
+    return;
+  }
+  return runVoiceRequest(async isCurrent => {
+    const matches = await callHost('voiceTask', {text, source:formSource() || formCell});
+    if (!isCurrent()) return;
+    if (matches.length === 1) {
+      await fillVoiceDraft(matches[0], isCurrent);
+    } else {
+      showVoiceMatches(matches);
+      byId('voice-matches').querySelector('button')?.focus();
+    }
+  });
+}
+
+async function fillVoiceDraft(draft, isCurrent) {
+  const address = draft.type === 'PUTAWAY' ? '' : draft.from || formCell;
+  const items = await readFormProducts(address);
+  if (!isCurrent()) return;
+  byId('live-type').value = draft.type;
+  byId('live-qty').value = draft.quantity ?? '';
+  updateAddressFields();
+  for (const id of Object.keys(formTriggers)) setFieldError(id);
+  syncSourceChoices(address);
+  formProductsRequest = null;
+  preferredTaskProduct = draft.productId;
+  applyFormProducts(address, items);
+  syncDestinationChoices(draft.to ?? '');
+  syncTaskChoices();
+  if (!byId('live-order-product').value) {
+    setFieldError('live-order-product', address
+      ? `В ячейке ${address} нет товара «${draft.name}». Проверьте ячейку или выберите товар из списка.`
+      : 'Товар больше недоступен в каталоге.');
+  }
+  draftDirty = true;
+  hideVoice();
+  if (draft.quantity == null && byId('live-order-product').value) {
+    byId('live-qty').focus({preventScroll:true});
+  }
+  toast(draft.quantity == null ? 'Укажите количество перед созданием задания.'
+    : 'Проверьте заполненные поля перед созданием задания.');
+}
+
 async function requestPlacement() {
-  if (placementButton.disabled) return;
+  if (placementButton.hidden || placementButton.disabled) return;
+  const from = byId('live-type').value === 'MOVE' ? byId('live-from').value : null;
   const productId = byId('live-order-product').value;
   const quantity = byId('live-qty').valueAsNumber;
-  if (!validateTask({productId, quantity})) return;
+  if (!validateTask({productId, quantity, from})) return;
   const revision = ++adviceRevision;
   placementButton.disabled = true;
   suggestion = null;
   adviceBox.hidden = false;
   adviceBox.textContent = 'Подбираем адрес по остаткам и открытым заданиям…';
   try {
-    const result = await callHost('placement', {productId, quantity});
+    const result = await callHost('placement', {productId, quantity, from});
     if (revision !== adviceRevision) return;
     if (!result) {
-      adviceBox.textContent = 'Партия целиком не помещается ни в одну ячейку.';
+      adviceBox.textContent = from
+        ? 'Партия целиком не помещается ни в одну другую ячейку.'
+        : 'Партия целиком не помещается ни в одну ячейку.';
       return;
     }
     suggestion = result.address;
@@ -1043,7 +1322,10 @@ async function requestPlacement() {
       ${esc(result.basis)}<br>${esc(result.reason)}<br>Посещений по модели: ${result.visits} · невыполненных заданий: ${result.missed}</div>
       <button class="btn ghost" type="button" data-act="apply-placement">Выбрать</button>`;
   } catch (error) {
-    if (revision === adviceRevision) adviceBox.textContent = error.message;
+    if (revision === adviceRevision) {
+      adviceBox.textContent = error.message;
+      if (error.code === 'SOURCE_INSUFFICIENT_STOCK') setFieldError('live-qty', error.message);
+    }
   } finally {
     placementButton.disabled = false;
   }
@@ -1053,53 +1335,121 @@ function syncTaskChoices() {
   for (const choice of [typeChoice, productChoice, fromChoice, toChoice]) choice.sync();
 }
 
-async function loadFormProducts() {
-  if (!connected || byId('live-order-product').options.length > 1) return;
-  const request = openFormRequest;
-  const currentSession = session;
-  const product = byId('live-order-product');
-  productChoice.refresh('Загружаем товары…');
-  try {
-    const products = await loadCatalog();
-    if (request !== openFormRequest || currentSession !== session) return;
-    populateChoice(product, productChoice, products, product.value || initialTaskProduct, 'В каталоге пока нет товаров');
-    initialTaskProduct = '';
-    orderSubmit.disabled = !products.length;
-    void refreshSourceChoices(formCell);
-  } catch (_) {
-    if (request !== openFormRequest || currentSession !== session) return;
-    productChoice.refresh('Каталог недоступен. Закройте список и откройте его снова.');
+function resetFormProductScope(productId = '') {
+  preferredTaskProduct = productId;
+  formProductsSource = null;
+  formProductsLoaded = false;
+  formProductsRequest = null;
+  sourceItems = new Map();
+  sourceHints = null;
+}
+
+async function readFormProducts(address) {
+  if (!address) return loadCatalog();
+  const rows = await callHost('cell', {address});
+  const products = new Map();
+  for (const {productId, name, quantity} of rows) {
+    if (quantity <= 0) continue;
+    const total = (products.get(productId)?.quantity ?? 0) + quantity;
+    products.set(productId, {id:productId, name, quantity:total});
   }
+  return [...products.values()].sort((a,b) => a.name.localeCompare(b.name, 'ru'));
+}
+
+function showFormProducts(items, message) {
+  const product = byId('live-order-product');
+  const previous = product.value;
+  const key = JSON.stringify([items.map(({id, name}) => [id, name]), message]);
+  // Keep the search text and keyboard focus when a background read changes nothing.
+  if (key !== formProductOptionsKey) {
+    formProductOptionsKey = key;
+    populateChoice(product, productChoice, items, preferredTaskProduct, message);
+  } else if (items.some(item => item.id === preferredTaskProduct) && product.value !== preferredTaskProduct) {
+    product.value = preferredTaskProduct;
+    productChoice.sync();
+  }
+  if (previous !== product.value) resetAdvice();
+  formProductMessage = message;
+  orderSubmit.disabled = submitting || !items.length;
+  renderSourceStatus();
+}
+
+function applyFormProducts(address, items) {
+  const previousQuantity = sourceAvailability(address);
+  formProductsSource = address;
+  formProductsLoaded = true;
+  sourceItems = new Map(address ? items.map(item => [item.id, item]) : []);
+  showFormProducts(items, address
+    ? items.length ? '' : 'В этой ячейке нет товаров.'
+    : 'В каталоге пока нет товаров.');
+  preferredTaskProduct = byId('live-order-product').value;
+  if (previousQuantity !== sourceAvailability(address)) resetAdvice();
+  syncSourceChoices(address);
+}
+
+function loadFormProducts(reload = false) {
+  if (!connected) return;
+  const address = formSource();
+  if (formProductsSource !== address) {
+    formProductsSource = address;
+    formProductsLoaded = false;
+    sourceItems = new Map();
+    showFormProducts([], address ? 'Загружаем товары из ячейки…' : 'Загружаем каталог…');
+  }
+  if (formProductsRequest?.address === address) return formProductsRequest.result;
+  if (formProductsLoaded && !reload) return;
+  const request = {address, result:null};
+  const currentSession = session;
+  formProductsRequest = request;
+  const isCurrent = () => formProductsRequest === request && session === currentSession && formSource() === address;
+  request.result = readFormProducts(address).then(items => {
+    if (isCurrent()) applyFormProducts(address, items);
+  }).catch(error => {
+    if (!isCurrent()) return;
+    formProductsLoaded = false;
+    sourceItems = new Map();
+    resetAdvice();
+    showFormProducts([], address ? `Не удалось загрузить содержимое ячейки. ${error.message}` : 'Каталог недоступен.');
+  }).finally(() => {
+    if (formProductsRequest === request) formProductsRequest = null;
+  });
+  return request.result;
 }
 
 function openForm(address) {
   hideVoice();
   if (draftDirty) {
     formNotice.textContent = 'Восстановлен черновик задания.';
+    if (address) {
+      formCell = address;
+      setFormOrigin(S.active);
+      if (byId('live-type').value === 'PUTAWAY') syncDestinationChoices(address);
+      else void refreshSourceChoices(address);
+      resetAdvice();
+    }
     go(8);
-    void refreshSourceChoices(undefined, true);
     return;
   }
-  formOrigin = S.active;
+  setFormOrigin(S.active);
   formCell = address ?? '';
-  initialTaskProduct = address ? selectedProduct : '';
-  formBack.innerHTML = `${ic('back')}${{
-    3: 'К дашборду', 5: 'К заданиям', 7: 'К карте'
-  }[formOrigin] ?? 'К заданиям'}`;
+  resetFormProductScope(address ? selectedProduct : '');
   formNotice.textContent = '';
   discardTaskDraft();
-  openFormRequest++;
-  orderSubmit.disabled = true;
-  populateChoice(byId('live-order-product'), productChoice, [], '', 'Загружаем товары…');
   byId('live-type').value = 'PUTAWAY';
-  void refreshSourceChoices();
   syncDestinationChoices(formCell);
   byId('live-qty').value = '';
   syncTaskChoices();
   updateAddressFields();
   go(8);
   typeChoice.trigger.focus();
-  void loadFormProducts();
+  void refreshSourceChoices();
+}
+
+function setFormOrigin(origin) {
+  formOrigin = origin;
+  formBack.innerHTML = `${ic('back')}${{
+    3: 'К дашборду', 5: 'К заданиям', 7: 'К карте'
+  }[origin] ?? 'К заданиям'}`;
 }
 
 createOrder = async function () {
@@ -1114,9 +1464,10 @@ createOrder = async function () {
   orderFields.inert = taskFormTools.inert = true;
   orderSubmit.textContent = 'Создаём задание…';
   const currentSession = session;
+  const urgent = urgentField.checked;
   try {
     submissionNotice = '';
-    const task = await callHost('createTask', {type, productId, quantity, from, to});
+    const task = await callHost('createTask', {type, productId, quantity, from, to, urgent});
     if (currentSession !== session) return;
     D.orders = [task, ...D.orders.filter(o => o.id !== task.id)];
     dashboard.tasks = D.orders;
@@ -1144,7 +1495,7 @@ createOrder = async function () {
     }
   } finally {
     submitting = false;
-    orderSubmit.disabled = false;
+    orderSubmit.disabled = byId('live-order-product').options.length <= 1;
     orderSubmit.textContent = 'Создать задание';
     orderFields.inert = taskFormTools.inert = false;
   }
@@ -1217,7 +1568,7 @@ function refreshOperations() {
 }
 
 async function refresh(afterMutation = false, forceJournal = false) {
-  if (!connected) return;
+  if (!connected || rollbackRunning) return;
   const page = S.active;
   const work = [];
   if (page === 3 || page === 7 || afterMutation) {
@@ -1281,11 +1632,18 @@ async function refresh(afterMutation = false, forceJournal = false) {
 const navigate = go;
 go = function (id) {
   const previous = S.active;
+  if (previous === 5 && id !== 5) closeTaskFilter();
+  if (previous === 12 && id !== 12 && !rollbackRunning) resetRollbackForm();
+  if (previous === 8 && id !== 8) {
+    hideVoice();
+    resetAdvice();
+  }
   if (previous === 7 && id !== 7) {
     dismissMapSelection();
-    setMapFilterOpen(false);
+    mapSearch.closeFilter();
   }
-  if ((previous === 11 && id !== 11) || (previous === 7 && id !== 7)) {
+  if (previous === 3 && id !== 3) dashboardSearch.closeFilter();
+  if (id !== previous && [3, 7, 11].includes(previous)) {
     clearTimeout(catalogAmountTimer);
     catalogAmountTimer = null;
   }
@@ -1320,7 +1678,9 @@ function rememberProductAmount(productId, positions) {
 function loadVisibleProductAmounts() {
   if (!connected || catalogAmountTimer != null) return;
   const onMap = S.active === 7;
-  const visible = onMap ? mapVisibleProducts : S.active === 11 ? visibleProducts().map(item => item.id) : [];
+  const visible = onMap ? mapSearch.visible
+    : S.active === 3 ? new Set([dashboardSearch.select.value, ...dashboardSearch.visible].filter(Boolean))
+    : S.active === 11 ? visibleProducts().map(item => item.id) : [];
   const limit = onMap ? catalogStockConcurrency - 1 : catalogStockConcurrency;
   const currentSession = session;
   const now = Date.now();
@@ -1338,6 +1698,7 @@ function loadVisibleProductAmounts() {
       catalogAmountsInFlight.delete(id);
       if (S.active === 11) syncProductCatalog();
       if (S.active === 7) mapChoice.refreshLabels();
+      if (S.active === 3) dashboardSearch.choice.refreshLabels();
       loadVisibleProductAmounts();
     });
   }
@@ -1379,46 +1740,6 @@ async function showCatalogProduct(productId) {
   if (session !== currentSession || S.active !== 11) return;
   go(7);
   chooseMapProduct(productId);
-}
-
-async function analyticsProduct(name, checkStock = false, productId) {
-  const currentSession = session;
-  const output = analytics('product-stock');
-  const current = () => currentSession === session && S.active === 3 &&
-    (!checkStock || analytics('query').value.trim() === name);
-  if (!name) {
-    output.textContent = 'Введите точное название товара.';
-    return;
-  }
-  if (checkStock) output.textContent = 'Сверяем остатки…';
-  try {
-    const products = await loadCatalog();
-    if (!current()) return;
-    const matches = products.filter(product => productId ? product.id === productId : normalizeChoice(product.name) === normalizeChoice(name));
-    if (matches.length !== 1) {
-      output.textContent = 'Укажите однозначное название или название с артикулом из каталога.';
-      return;
-    }
-    const product = matches[0];
-    if (!checkStock) {
-      await loadMapProducts();
-      if (!current()) return;
-      go(7);
-      chooseMapProduct(product.id);
-      return;
-    }
-    const positions = await positiveStock(product.id);
-    if (!current()) return;
-    rememberProductAmount(product.id,positions);
-    const total = [...positions.values()].reduce((sum, quantity) => sum + quantity,0);
-    const picked = dashboard.operations?.some(op => op.type === 'Отбор' && (op.productId ? op.productId === product.id : op.product === product.name) &&
-      Date.parse(op.completedAt) >= (analytics('period').value === 'today'
-        ? new Date().setHours(0,0,0,0) : Date.now() - Number(analytics('period').value) * dayMs));
-    output.textContent = `${product.name} · ${formatCount(total)} шт. · ${positions.size} ячеек` +
-      (total > 0 && picked === false && !dashboard.errors.has('operations') ? ' · есть остаток, отборов за период нет' : '');
-  } catch {
-    if (current()) output.textContent = 'Не удалось получить данные товара.';
-  }
 }
 
 let barcodeRequest = 0;
@@ -1476,6 +1797,10 @@ world.addEventListener('click', event => {
     event.stopImmediatePropagation();
   };
   if (nav && S.selOrder) closeOrder();
+  if (rollbackRunning) {
+    consume();
+    return;
+  }
   if (submitting && (nav || ['ord-back', 'discard-task', 'ord-add', 'order-create'].includes(action))) {
     consume();
     return;
@@ -1494,21 +1819,30 @@ world.addEventListener('click', event => {
     consume();
     if (action === 'discard-task') discardTaskDraft();
     go(formOrigin);
-  } else if (action === 'voice-task' || action === 'close-voice' || action === 'apply-voice') {
+  } else if (['voice-task', 'close-voice', 'apply-voice', 'choose-voice-product'].includes(action)) {
     consume();
     if (action === 'voice-task') showVoice();
     if (action === 'close-voice') hideVoice();
     if (action === 'apply-voice') void applyVoice();
+    if (action === 'choose-voice-product') {
+      const draft = voiceMatches[Number(target.dataset.index)];
+      if (draft) void runVoiceRequest(isCurrent => fillVoiceDraft(draft, isCurrent));
+    }
   } else if (action === 'placement-task' || action === 'apply-placement') {
     consume();
     if (action === 'placement-task') void requestPlacement();
     if (action === 'apply-placement' && suggestion) {
-      byId('live-to').value = suggestion;
-      resetAdvice();
-      toChoice.sync();
-      byId('live-to').dispatchEvent(new Event('change'));
-      formNotice.textContent = 'Адрес назначения заполнен.';
-      toChoice.trigger.focus({preventScroll:true});
+      const to = byId('live-to');
+      to.value = suggestion;
+      if (!to.value) {
+        resetAdvice();
+        formNotice.textContent = 'Рекомендованная ячейка больше недоступна на карте. Подберите адрес ещё раз.';
+      } else {
+        toChoice.sync();
+        to.dispatchEvent(new Event('change'));
+        formNotice.textContent = 'Адрес назначения заполнен.';
+        toChoice.trigger.focus({preventScroll:true});
+      }
     }
   } else if (action === 'ord-open') {
     consume();
@@ -1531,23 +1865,6 @@ world.addEventListener('click', event => {
   } else if (action === 'refresh-live') {
     consume();
     void refreshManually();
-  } else if (action === 'clear-product') {
-    consume();
-    mapProduct.value = '';
-    mapProduct.dispatchEvent(new Event('change'));
-    mapChoice.trigger.focus();
-  } else if (action === 'analytics-product' || action === 'analytics-stock' || action === 'analytics-cell') {
-    consume();
-    if (action === 'analytics-cell') {
-      go(7);
-      selectCell(target.dataset.name, true);
-    } else {
-      const checkStock = action === 'analytics-stock';
-      void analyticsProduct(checkStock ? analytics('query').value.trim() : target.dataset.name, checkStock, target.dataset.product);
-    }
-  } else if (action === 'catalog-barcode') {
-    consume();
-    void lookupCatalogBarcode();
   } else if (action === 'catalog-product') {
     consume();
     void showCatalogProduct(target.dataset.product);

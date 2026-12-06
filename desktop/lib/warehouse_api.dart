@@ -452,6 +452,7 @@ class DemoWarehouseApi implements WarehouseApi {
       productId: product.id,
       productName: product.name,
       plannedQuantity: draft.quantity,
+      urgent: draft.urgent,
       from: draft.type.requiresFrom ? draft.from : null,
       to: draft.type.requiresTo ? draft.to : null,
     );
@@ -519,6 +520,7 @@ class DemoWarehouseApi implements WarehouseApi {
       productId: task.productId,
       productName: task.productName,
       plannedQuantity: task.plannedQuantity,
+      urgent: task.urgent,
       actualQuantity: quantity,
       from: task.from,
       to: task.to,

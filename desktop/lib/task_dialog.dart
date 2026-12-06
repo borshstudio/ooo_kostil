@@ -89,13 +89,18 @@ class _TaskDialogState extends State<TaskDialog> {
   Future<void> _fillByVoice(List<Product> products) async {
     final voice = await showDialog<VoiceTask>(
       context: context,
-      builder: (_) => VoiceTaskDialog(products: products, cells: widget.cells),
+      builder: (_) => VoiceTaskDialog(
+        products: products,
+        cells: widget.cells,
+        api: widget.api,
+        defaultSource: _from ?? widget.address,
+      ),
     );
     if (!mounted || voice == null) return;
     setState(() {
       _type = voice.type;
       _productId = voice.productId;
-      _quantity.text = voice.quantity.toString();
+      _quantity.text = voice.quantity?.toString() ?? '';
       _from = voice.from ?? (_type.requiresFrom ? widget.address : null);
       _to =
           voice.to ?? (_type == OperationType.putaway ? widget.address : null);
@@ -337,18 +342,25 @@ class _TaskDialogState extends State<TaskDialog> {
                         key: _destinationField,
                       ),
                     ],
-                    if (_type == OperationType.putaway &&
+                    if (_type.requiresTo &&
+                        (!_type.requiresFrom || _from != null) &&
                         matchesOrganizerLayout(widget.cells) &&
                         _productId != null &&
                         (int.tryParse(_quantity.text) ?? 0) > 0 &&
                         (int.tryParse(_quantity.text) ?? 0) <=
                             maxPlannedQuantity)
                       _PlacementSuggestion(
-                        key: ValueKey((_productId, _quantity.text)),
+                        key: ValueKey((
+                          _type,
+                          _productId,
+                          _quantity.text,
+                          _from,
+                        )),
                         api: widget.api,
                         products: products,
                         productId: _productId!,
                         quantity: int.parse(_quantity.text),
+                        fromAddress: _type.requiresFrom ? _from : null,
                         enabled: !_sending && !_submissionUncertain,
                         onApply: (address) =>
                             _destinationField.currentState?.didChange(address),
@@ -402,6 +414,7 @@ class _PlacementSuggestion extends StatefulWidget {
     required this.products,
     required this.productId,
     required this.quantity,
+    required this.fromAddress,
     required this.enabled,
     required this.onApply,
   });
@@ -409,6 +422,7 @@ class _PlacementSuggestion extends StatefulWidget {
   final List<Product> products;
   final String productId;
   final int quantity;
+  final String? fromAddress;
   final bool enabled;
   final ValueChanged<String> onApply;
   @override
@@ -442,6 +456,7 @@ class _PlacementSuggestionState extends State<_PlacementSuggestion> {
                       widget.api,
                       product,
                       widget.quantity,
+                      fromAddress: widget.fromAddress,
                       uniqueName:
                           widget.products
                               .where((p) => p.name == product.name)
@@ -454,8 +469,10 @@ class _PlacementSuggestionState extends State<_PlacementSuggestion> {
                   },
           ),
           if (!waiting && snapshot.hasError)
-            const Text(
-              'Не удалось сверить данные склада. Можно повторить расчёт.',
+            Text(
+              snapshot.error is WarehouseApiException
+                  ? (snapshot.error as WarehouseApiException).message
+                  : 'Не удалось сверить данные склада. Можно повторить расчёт.',
             ),
           if (snapshot.connectionState == ConnectionState.done &&
               !snapshot.hasError &&

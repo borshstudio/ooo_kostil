@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:">
@@ -30,11 +30,38 @@ const ICONS={
   arrow:'<path d="M5 12h14M13 6l6 6-6 6"/>',
   back:'<path d="M19 12H5M11 18l-6-6 6-6"/>',
   clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
+  moon:'<path d="M20.7 14.1A8.8 8.8 0 0 1 9.9 3.3 8.9 8.9 0 1 0 20.7 14Z"/>',
+  mic:'<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-3 0h6"/>',
   check:'<path d="M5 12l5 5L20 7"/>'
 };
 const ic=n=>`<svg class="ic" viewBox="0 0 24 24">${ICONS[n]}</svg>`;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=iso=>iso?iso.split('-').reverse().join('.'):'—';
+
+const requests = new Map();
+let nextRequest = 0;
+window.receiveWarehouseResponse = data => {
+  const request = requests.get(data.id);
+  if (!request) return;
+  requests.delete(data.id);
+  if (data.error) request.reject(Object.assign(new Error(data.error), {code:data.code, uncertain:data.uncertain}));
+  else request.resolve(data.result);
+};
+
+function callHost(action, args = {}) {
+  const id = ++nextRequest;
+  return new Promise((resolve, reject) => {
+    requests.set(id, {resolve, reject});
+    try {
+      sendWarehouseRequest({id, action, ...args});
+    } catch (error) {
+      requests.delete(id);
+      reject(error);
+    }
+  });
+}
 
 /* ================= ДАННЫЕ ================= */
 function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -67,7 +94,7 @@ const WH_NAMES=WHD.map(w=>w.name);
 
 function initData(){if(!useMock)return {orders:[]};return{
   orders:[
-    {id:1046,client:'ООО «Вектор»',product:'Кабели USB-C',qty:300,warehouse:WH_NAMES[1],due:'2026-03-16',comment:'Упаковка по 50 шт.',status:'active'},
+    {id:1046,client:'ООО «Вектор»',product:'Кабели USB-C',qty:300,warehouse:WH_NAMES[1],due:'2026-03-16',comment:'Упаковка по 50 шт.',status:'active',startedAt:'2026-03-16T08:30:00Z'},
     {id:1045,client:'«ГринМаркет»',product:'Бытовая химия',qty:64,warehouse:WH_NAMES[2],due:'2026-03-15',comment:'',status:'active'},
     {id:1044,client:'«ТехноМир»',product:'Смартфоны Q9',qty:15,warehouse:WH_NAMES[0],due:'2026-03-14',comment:'Хрупкий груз',status:'active'},
     {id:1043,client:'ИП Соколов',product:'Кофе зерновой 1 кг',qty:120,warehouse:WH_NAMES[1],due:'2026-03-13',comment:'',status:'active'},
@@ -80,7 +107,7 @@ let D=initData();
 const S={active:1,wh:0,selS:null,selC:null,ordTab:'active',selOrder:null,nextOrder:1047,user:'Кладовщик'};
 
 /* ================= ПОСТРОЕНИЕ ЭКРАНОВ ================= */
-const NAV=[[3,'grid','Дашборд','dashboard'],[useMock?4:7,'wh',useMock?'Склады':'Склад','wh'],[5,'cart',useMock?'Заказы':'Задания','ord'],[11,'box','Товары','products']];
+const NAV=[[3,'grid','Дашборд','dashboard'],[useMock?4:7,'wh',useMock?'Склады':'Склад','wh'],[5,'cart',useMock?'Заказы':'Задания','ord'],[11,'box','Товары','products'],[12,'settings','Настройки','settings']];
 const brandMark = `<svg class="brand-mark" viewBox="175 72 472 377" aria-hidden="true" focusable="false">
   <g class="brand-base">
     <path d="M237 155 L263 115 H334 L292 421 H258 L294 155 Z M185 220 L209 177 H277 L243 421 H209 L236 220 Z"/>
@@ -108,34 +135,25 @@ const TPL={
   <input class="inp" id="pass" type="password" placeholder="Пароль" autocomplete="off" aria-label="Пароль">
   <button class="btn big" data-act="login">Войти</button></div></div>`,
 3:()=>shell('dashboard',`<div class="head"><div><h2>Дашборд склада</h2><p id="dashboard-status" aria-live="polite"></p></div>
-  <div class="tabs"><button class="btn ghost" data-act="refresh-live">Обновить</button><button class="btn" data-act="ord-add">${ic('plus')}Новое задание</button></div></div>
+  <div class="tabs"><button class="btn ghost" data-act="refresh-live">Обновить</button></div></div>
   <div class="dashnotice" id="dashboard-error" role="status"></div>
   <div class="dashboard-scroll scroll"><div class="stats" id="dashboard-stats"></div>
   <section class="dashboard-analytics" aria-labelledby="analytics-heading">
     <h3 id="analytics-heading">Аналитика</h3>
   <div class="analytics-filters">
-    <label><span class="fl">Период журнала</span><select class="inp" id="analytics-period">
-      <option value="today">Сегодня</option><option value="1">За 24 часа</option><option value="7" selected>За 7 дней</option><option value="30">За 30 дней</option>
-    </select></label>
     <label><span class="fl">Сектор</span><select class="inp" id="analytics-zone"><option value="">Все секторы</option></select></label>
-    <label><span class="fl">Товар</span><input class="inp" type="search" id="analytics-query" placeholder="Название или артикул"></label>
+    <div id="analytics-product-search" class="analytics-product-search">
+      ${useMock ? '<label class="fl" for="analytics-query">Товар</label><input class="inp" type="search" id="analytics-query" placeholder="Название или артикул">' : ''}
+    </div>
   </div>
     <div class="analytics-grid">
-      <article class="pcard wide" id="analytics-activity"><h3>Операции по времени</h3><div id="analytics-chart"></div></article>
       <article class="pcard" id="analytics-zones"><h3>Заполненность секторов</h3><div id="analytics-zone-rows"></div></article>
       <article class="pcard" id="analytics-tasks"><h3>Задания</h3><div id="analytics-task-rows"></div></article>
-      <article class="pcard" id="analytics-products"><div class="dashctl"><h3>Товары по активности</h3>
-        <select class="inp" id="analytics-ranking" aria-label="Единица рейтинга"><option value="picks">По отборам</option><option value="units">По штукам</option></select></div>
-        <div id="analytics-product-rows"></div>
-        ${useMock ? '' : '<button type="button" class="btn ghost analytics-stock-button" data-act="analytics-stock">Проверить остаток по названию</button><p id="analytics-product-stock" class="dashsmall" role="status"></p>'}</article>
-      <article class="pcard" id="analytics-reserve"><h3>Отборы из резерва</h3><div id="analytics-reserve-rows"></div></article>
-      <article class="pcard" id="analytics-employees"><h3>Исполнители</h3><div id="analytics-employee-rows"></div></article>
-      <article class="pcard wide" id="analytics-cells"><h3>Ячейки по числу отборов</h3><div id="analytics-cell-rows"></div></article>
     </div>
   </section>
-  <details class="pcard dashboard-journal" open>
+  <details class="pcard dashboard-journal" id="dashboard-journal" open>
     <summary>Журнал операций</summary>
-    <div class="dashctl"><select class="inp" id="dashboard-period" aria-label="Период журнала"><option value="1">За 24 часа</option><option value="7">За 7 дней</option><option value="0">За всё время</option></select></div>
+    <div class="dashctl"><select class="inp" id="dashboard-period" aria-label="Период журнала"><option value="today">Сегодня</option><option value="1" selected>За 24 часа</option><option value="7">За 7 дней</option><option value="0">За всё время</option></select></div>
     <div id="dashboard-activity"></div><div class="dashrecords" id="dashboard-operations"></div>
   </details></div>`),
 4:()=>shell('wh',`<div class="head"><div><h2>Выбор склада</h2><p>Выберите склад, чтобы открыть карту секторов и ячеек</p></div></div>
@@ -210,6 +228,25 @@ const TPL={
       </section>
     </div>
   </div>`),
+12:()=>shell('settings',`<div class="head"><div><h2>Настройки</h2></div></div>
+  <section class="pcard settings-card" aria-labelledby="theme-heading">
+    <span class="settings-theme-icon" id="settings-theme-icon" aria-hidden="true"></span>
+    <div><h3 id="theme-heading">Тема оформления</h3><span class="mut" id="settings-theme-name"></span></div>
+    <button class="settings-switch" id="settings-theme-toggle" type="button" role="switch" aria-label="Светлая тема" aria-checked="false"></button>
+  </section>
+  ${useMock ? '' : `<section class="pcard settings-rollback" aria-labelledby="rollback-heading">
+    <h3 id="rollback-heading">Демонстрационная база</h3>
+    <button class="btn danger" type="button" id="rollback-open">Полный откат демобазы</button>
+    <p id="rollback-status" class="mut" role="status" hidden></p>
+    <form id="rollback-confirm" hidden>
+      <p>Откат заменит задания, остатки и журнал состоянием из контрольной копии.</p>
+      <label class="rollback-ack"><input type="checkbox" id="rollback-stopped"> Публикация демобазы остановлена, сеансы 1С закрыты</label>
+      <label class="fl" for="rollback-word">Введите ОТКАТ для подтверждения</label>
+      <input class="inp" id="rollback-word" autocomplete="off">
+      <div class="mfoot"><button class="btn ghost" id="rollback-cancel" type="button">Отмена</button>
+        <button class="btn danger" id="rollback-submit" type="submit" disabled>Восстановить демобазу</button></div>
+    </form>
+  </section>`}`),
 };
 
 /* ================= НАВИГАЦИЯ ================= */
@@ -224,6 +261,29 @@ for (const [id, template] of Object.entries(TPL)) {
   framesEl.append(frame);
 }
 const body = id => document.querySelector('#frame' + id + ' .frame-body');
+const themeToggle = document.getElementById('settings-theme-toggle');
+
+function setTheme(theme) {
+  const light = theme === 'light';
+  document.documentElement.dataset.theme = theme;
+  themeToggle.setAttribute('aria-checked', String(light));
+  document.getElementById('settings-theme-icon').innerHTML = ic(light ? 'sun' : 'moon');
+  document.getElementById('settings-theme-name').textContent = light ? 'Светлая' : 'Тёмная';
+}
+
+themeToggle.addEventListener('click', async () => {
+  if (themeToggle.hasAttribute('aria-disabled')) return;
+  const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  setTheme(theme);
+  themeToggle.setAttribute('aria-disabled', 'true');
+  try {
+    await callHost('saveTheme', {theme});
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    themeToggle.removeAttribute('aria-disabled');
+  }
+});
 
 function go(id) {
   if (id === 3) renderDashboard();
@@ -555,6 +615,9 @@ const mapView = (() => {
 
 /* ================= ЛОГИКА: ЗАКАЗЫ ================= */
 const ST={active:['act','В работе'],done:['done','Выполнен'],cancel:['cancel','Отменён']};
+const mockOrderIsFree = order => order?.status === 'active' &&
+  !order.startedAt && !order.employeeId && !order.assignmentId;
+const mockOrderStatus = order => mockOrderIsFree(order) ? 'Свободно' : ST[order.status][1];
 function renderOrders(){
   const cnt=k=>D.orders.filter(o=>o.status===k).length;
   document.getElementById('ordTabs').innerHTML=[['active','Активные'],['done','Выполненные'],['cancel','Отменённые']]
@@ -563,14 +626,14 @@ function renderOrders(){
   const list=D.orders.filter(o=>o.status===S.ordTab);
   document.getElementById('ordList').innerHTML=list.length?list.map(o=>`<div class="row" data-act="ord-open" data-id="${o.id}">
     <span class="mut">№${o.id}</span><span class="b">${esc(o.client)}</span><span>${esc(o.product)}</span><span>${o.qty}</span>
-    <span class="mut">${esc(o.warehouse)}</span><span class="mut">${fmt(o.due)}</span><span><i class="badge ${ST[o.status][0]}">${ST[o.status][1]}</i></span></div>`).join(''):'<div class="empty">Заказов в этой категории нет</div>';
+    <span class="mut">${esc(o.warehouse)}</span><span class="mut">${fmt(o.due)}</span><span><i class="badge ${ST[o.status][0]}">${mockOrderStatus(o)}</i></span></div>`).join(''):'<div class="empty">Заказов в этой категории нет</div>';
 }
 function openOrder(id){
   const o=D.orders.find(o=>o.id===id);if(!o)return;
   S.selOrder=id;
   const m=document.getElementById('ordModal');
-  m.innerHTML=`<div class="modal"><div class="mhead"><div><h3>Заказ №${o.id}</h3><i class="badge ${ST[o.status][0]}">${ST[o.status][1]}</i></div>
-    <button class="xbtn" data-act="om-close">${ic('x')}</button></div>
+  m.innerHTML=`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mock-order-title"><div class="mhead"><div><h3 id="mock-order-title">Заказ №${o.id}</h3><i class="badge ${ST[o.status][0]}">${mockOrderStatus(o)}</i></div>
+    <button type="button" class="xbtn" data-act="om-close" aria-label="Закрыть">${ic('x')}</button></div>
     <div class="grid2">
       <div><label class="fl">Клиент</label><input class="inp" id="om-client" value="${esc(o.client)}"></div>
       <div><label class="fl">Товар</label><input class="inp" id="om-product" value="${esc(o.product)}"></div>
@@ -582,12 +645,41 @@ function openOrder(id){
     <div class="mfoot">
       <button class="btn ghost" data-act="om-save">Сохранить</button>
       ${o.status==='active'
-        ?`<button class="btn ok" data-act="om-done">${ic('check')}Выполнен</button><button class="btn danger" data-act="om-cancel">Отменить заказ</button>`
+        ?`<button class="btn ok" data-act="om-done">${ic('check')}Выполнен</button>
+           ${mockOrderIsFree(o) ? '<button type="button" class="btn danger" data-act="om-cancel" aria-controls="mock-cancel-confirm" aria-expanded="false">Отменить задание</button>' : ''}`
         :`<button class="btn ok" data-act="om-reopen">Вернуть в активные</button>`}
-    </div></div>`;
+    </div>
+    ${mockOrderIsFree(o) ? `<section class="mock-cancel-confirm" id="mock-cancel-confirm" aria-label="Подтверждение отмены" hidden>
+      <p>Отменить задание №${o.id}?</p>
+      <div class="mfoot"><button type="button" class="btn ghost" data-act="om-keep">Оставить задание</button>
+      <button type="button" class="btn danger" data-act="om-confirm-cancel">Подтвердить отмену</button></div>
+    </section>` : ''}</div>`;
   m.classList.add('show');
+  m.querySelector('[data-act=om-close]').focus();
 }
 function closeOrder(){S.selOrder=null;document.getElementById('ordModal').classList.remove('show')}
+function showMockOrderCancel(open) {
+  const confirmation = document.getElementById('mock-cancel-confirm');
+  if (!confirmation) return;
+  const trigger = document.querySelector('#ordModal [data-act=om-cancel]');
+  confirmation.hidden = !open;
+  trigger.setAttribute('aria-expanded', String(open));
+  (open ? confirmation.querySelector('[data-act=om-keep]') : trigger).focus();
+}
+function confirmMockOrderCancel() {
+  if (document.getElementById('mock-cancel-confirm')?.hidden !== false) return;
+  const order = D.orders.find(item => item.id === S.selOrder);
+  if (!mockOrderIsFree(order)) {
+    showMockOrderCancel(false);
+    toast('Задание уже взято в работу или закрыто.', true);
+    return;
+  }
+  order.status = 'cancel';
+  renderOrders();
+  closeOrder();
+  body(5).querySelector('h2').focus({preventScroll:true});
+  toast(`Задание №${order.id} отменено`);
+}
 function readOrderEdits(){
   const o=D.orders.find(o=>o.id===S.selOrder);if(!o)return null;
   const g=id=>document.getElementById(id).value;
@@ -771,20 +863,31 @@ world.addEventListener('click',e=>{
     case 'om-close':closeOrder();break;
     case 'om-save':if(readOrderEdits()){renderOrders();closeOrder();toast('Изменения сохранены')}break;
     case 'om-done':{const o=readOrderEdits();if(o){o.status='done';renderOrders();closeOrder();toast(`Заказ №${o.id} отмечен выполненным`)}break}
-    case 'om-cancel':{const o=readOrderEdits();if(o){o.status='cancel';renderOrders();closeOrder();toast(`Заказ №${o.id} отменён`,true)}break}
+    case 'om-cancel':if(useMock)showMockOrderCancel(true);break;
+    case 'om-keep':if(useMock)showMockOrderCancel(false);break;
+    case 'om-confirm-cancel':if(useMock)confirmMockOrderCancel();break;
     case 'om-reopen':{const o=readOrderEdits();if(o){o.status='active';S.ordTab='active';renderOrders();closeOrder();toast(`Заказ №${o.id} возвращён в активные`)}break}
     case 'order-create':createOrder();break;
 
   }
 });
 document.addEventListener('input',e=>{if(e.target.classList&&e.target.classList.contains('bad'))e.target.classList.remove('bad')});
+if (useMock) {
+  document.getElementById('ordModal').addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    if (document.getElementById('mock-cancel-confirm')?.hidden === false) showMockOrderCancel(false);
+    else closeOrder();
+  });
+}
 
 /* RACK_SCENE */
 /* CHOICES */
 /* DASHBOARD_ADAPTER */
 /* ANALYTICS_ADAPTER */
+/* HOST_TRANSPORT */
 /* LIVE_ADAPTER */
 /* ================= СТАРТ ================= */
+setTheme(document.documentElement.dataset.theme);
 renderOrders();renderMap();
 go(1);
 </script>

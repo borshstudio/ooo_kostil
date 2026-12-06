@@ -88,6 +88,7 @@ class TaskDraft {
     required this.quantity,
     this.from,
     this.to,
+    this.urgent = false,
   });
 
   final OperationType type;
@@ -95,6 +96,7 @@ class TaskDraft {
   final int quantity;
   final String? from;
   final String? to;
+  final bool urgent;
 
   Json toJson() => {
     'type': type.code,
@@ -102,6 +104,7 @@ class TaskDraft {
     'plannedQty': quantity,
     'from': from,
     'to': to,
+    if (urgent) 'urgent': true,
   };
 }
 
@@ -145,6 +148,8 @@ class WarehouseTask {
     this.actualQuantity,
     this.employee,
     this.startedAt,
+    this.assignmentId,
+    this.urgent = false,
     this.from,
     this.to,
   });
@@ -159,6 +164,8 @@ class WarehouseTask {
     actualQuantity: data['actualQty'] as int?,
     employee: WarehouseEmployee.fromJson(data),
     startedAt: DateTime.tryParse(data['startedAt'] as String? ?? ''),
+    assignmentId: data['assignmentId'] as String?,
+    urgent: data['urgent'] == true,
     from: data['from'] as String?,
     to: data['to'] as String?,
   );
@@ -172,6 +179,8 @@ class WarehouseTask {
   final int? actualQuantity;
   final WarehouseEmployee? employee;
   final DateTime? startedAt;
+  final String? assignmentId;
+  final bool urgent;
   final String? from;
   final String? to;
 
@@ -179,7 +188,7 @@ class WarehouseTask {
   bool get isDone => status == 'DONE';
 
   String get statusLabel => switch (status) {
-    'OPEN' => employee == null ? 'Открыто' : 'В работе',
+    'OPEN' => assignmentId == null && employee == null ? 'Открыто' : 'В работе',
     'DONE' => 'Выполнено',
     _ => status,
   };

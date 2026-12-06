@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_warehouse_desktop/operator_placement.dart';
+import 'package:smart_warehouse_desktop/placement_planner.dart';
 import 'package:smart_warehouse_desktop/task_dialog.dart';
 import 'package:smart_warehouse_desktop/warehouse.dart';
 import 'package:smart_warehouse_desktop/warehouse_api.dart';
@@ -60,6 +61,68 @@ class _OrganizerApi extends DemoWarehouseApi {
 }
 
 void main() {
+  test(
+    'Movement models the depleted source and meets demand at the destination',
+    () async {
+      final api = _OrganizerApi();
+      api.open.addAll([
+        for (final (address, quantity) in [('A-1-2', 3), ('B-1-2', 5)])
+          WarehouseTask(
+            id: address,
+            status: 'OPEN',
+            type: OperationType.pick,
+            productId: 'p1',
+            productName: 'Клавиатуры',
+            plannedQuantity: quantity,
+            from: address,
+          ),
+      ]);
+      const product = Product('p1', 'Клавиатуры');
+      final result = (await suggestOperatorPlacement(
+        api,
+        product,
+        2,
+        uniqueName: true,
+        fromAddress: 'A-1-2',
+      ))!;
+      expect(result.plan.moves.single.address, 'B-1-2');
+      expect(result.plan.missed, 1);
+      expect(result.plan.visits, 3);
+      expect(result.basis, contains('останется 1 шт.'));
+      expect(result.basis, contains('требуется 3 шт.'));
+      await expectLater(
+        suggestOperatorPlacement(
+          api,
+          product,
+          4,
+          uniqueName: true,
+          fromAddress: 'A-1-2',
+        ),
+        throwsA(
+          isA<WarehouseApiException>().having(
+            (error) => error.code,
+            'code',
+            'SOURCE_INSUFFICIENT_STOCK',
+          ),
+        ),
+      );
+    },
+  );
+
+  test('Movement never uses the source as a destination', () {
+    final result = recommendPlacement(
+      const [
+        PlacementSlot('source', stock: 5, room: 20),
+        PlacementSlot('other', stock: 1, room: 1),
+      ],
+      2,
+      const [],
+      allowSplit: false,
+      fromAddress: 'source',
+    );
+    expect(result, isNull);
+  });
+
   test(
     'Counts mixed stock, pending receipts and address-bound demand',
     () async {

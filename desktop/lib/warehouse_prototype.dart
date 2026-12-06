@@ -8,7 +8,11 @@ import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_windows/webview_windows.dart';
 
+import 'demo_checkpoint.dart';
 import 'operator_placement.dart';
+import 'operator_speech.dart';
+import 'operator_storage.dart';
+import 'voice_lookup.dart';
 import 'voice_task.dart';
 import 'warehouse.dart';
 import 'warehouse_api.dart';
@@ -62,6 +66,8 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
   WebViewController? _macView;
   StreamSubscription<dynamic>? _messages;
   HttpWarehouseApi? _api;
+  final _operatorSpeech = OperatorSpeech();
+  final _checkpoint = DemoCheckpoint();
   bool _ready = false;
   bool _failed = false;
   void _paste() => unawaited(_pasteIntoField());
@@ -116,6 +122,9 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
       final rackScene = await rootBundle.loadString(
         'assets/prototype/rack_scene.js',
       );
+      final voiceAssistant = await rootBundle.loadString(
+        'assets/prototype/voice_assistant.js',
+      );
       final styles = await rootBundle.loadString(
         'packages/ui_kit/warehouse.css',
       );
@@ -132,6 +141,7 @@ class _WarehousePrototypeState extends State<WarehousePrototype> {
       final inter = base64Encode(
         font.buffer.asUint8List(font.offsetInBytes, font.lengthInBytes),
       );
+      final theme = await _readTheme();
       if (!mounted) return;
       final isMacOS = Platform.isMacOS;
       final transport = isMacOS
@@ -141,6 +151,7 @@ const sendWarehouseRequest = payload => window.chrome.webview.postMessage(payloa
 window.chrome.webview.addEventListener('message', event => window.receiveWarehouseResponse(event.data));
 ''';
       final html = template
+          .replaceFirst('data-theme="dark"', 'data-theme="$theme"')
           .replaceFirst('/* WAREHOUSE_STYLES */', styles)
           .replaceFirst(
             '/* CATEGORY_ART */',
@@ -159,6 +170,7 @@ window.chrome.webview.addEventListener('message', event => window.receiveWarehou
           .replaceFirst('/* CHOICES */', choices)
           .replaceFirst('/* DASHBOARD_ADAPTER */', dashboard)
           .replaceFirst('/* ANALYTICS_ADAPTER */', analytics)
+          .replaceFirst('/* HOST_TRANSPORT */', transport)
           .replaceFirst(
             '/* LIVE_ADAPTER */',
             widget.useMock
@@ -166,8 +178,8 @@ window.chrome.webview.addEventListener('message', event => window.receiveWarehou
                 : '''
 const initialServiceUrl = ${_scriptJson(widget.initialUrl)};
 const isMacOS = $isMacOS;
-$transport
 $adapter
+$voiceAssistant
 ''',
           );
       final windowsView = _windowsView;
@@ -197,18 +209,16 @@ $adapter
             : NavigationDecision.prevent,
       ),
     );
-    if (!widget.useMock) {
-      await controller.addJavaScriptChannel(
-        'WarehouseBridge',
-        onMessageReceived: (message) {
-          try {
-            unawaited(_handleMessage(jsonDecode(message.message)));
-          } on FormatException {
-            // Only JSON requests from the bundled interface are accepted.
-          }
-        },
-      );
-    }
+    await controller.addJavaScriptChannel(
+      'WarehouseBridge',
+      onMessageReceived: (message) {
+        try {
+          unawaited(_handleMessage(jsonDecode(message.message)));
+        } on FormatException {
+          // Only JSON requests from the bundled interface are accepted.
+        }
+      },
+    );
     if (!mounted) return;
     _macView = controller;
     await controller.loadHtmlString(html);
@@ -218,7 +228,8 @@ $adapter
       jsonEncode(value).replaceAll('<', r'\u003c');
 
   Future<void> _handleMessage(dynamic raw) async {
-    if (widget.useMock || raw is! Map || raw['id'] is! int) return;
+    if (raw is! Map || raw['id'] is! int) return;
+    if (widget.useMock && raw['action'] != 'saveTheme') return;
     final id = raw['id'] as int;
     final Map<dynamic, dynamic> data = raw;
     Object? result;
@@ -257,6 +268,13 @@ $adapter
 
   Future<Object?> _dispatch(Map<dynamic, dynamic> data) async {
     switch (data['action']) {
+      case 'saveTheme':
+        final theme = data['theme'];
+        if (theme != 'light' && theme != 'dark') {
+          throw const WarehouseApiException('Неизвестная тема оформления.');
+        }
+        await _saveTheme(theme as String);
+        return null;
       case 'connect':
         final url = HttpWarehouseApi.parseBaseUrl(data['url'] as String);
         final username = (data['username'] as String).trim();
@@ -288,6 +306,7 @@ $adapter
           rethrow;
         }
       case 'disconnect':
+        unawaited(_operatorSpeech.cancel());
         _api?.close();
         _api = null;
         return null;
@@ -295,10 +314,31 @@ $adapter
         final taskId = data['taskId'] as String;
         await Clipboard.setData(ClipboardData(text: taskId));
         return null;
+      case 'speechStop':
+        return _operatorSpeech.finish(
+          data['captureId'] as int,
+          cancel: data['cancel'] == true,
+        );
+      case 'demoRollbackAvailable':
+        return _checkpoint.available();
+      case 'demoRollback':
+        if (data['confirmation'] != 'ОТКАТ' ||
+            data['publicationStopped'] != true) {
+          throw const WarehouseApiException(
+            'Подтвердите полный откат демобазы.',
+          );
+        }
+        await _checkpoint.restore();
+        _api?.close();
+        _api = null;
+        return null;
     }
     final api = _api;
     if (api == null) throw const WarehouseApiException('Войдите в 1С.');
     switch (data['action']) {
+      case 'speechStart':
+        await _operatorSpeech.start(data['captureId'] as int);
+        return null;
       case 'cells':
         return _cellsJson(await api.cells());
       case 'cell':
@@ -353,21 +393,59 @@ $adapter
             },
         ];
       case 'voiceTask':
-        final (products, cells) = await (api.products(''), api.cells()).wait;
-        try {
-          final task = parseVoiceTask(data['text'] as String, products, cells);
-          return {
-            'type': task.type.code,
-            'productId': task.productId,
-            'quantity': task.quantity,
-            'from': task.from,
-            'to': task.to,
-          };
-        } on FormatException catch (error) {
-          throw WarehouseApiException(error.message);
+        return _voiceDrafts(
+          api,
+          data['text'] as String,
+          data['source'] as String?,
+        );
+      case 'voiceAssistant':
+        final text = data['text'] as String;
+        final address = voiceLookupCell(text);
+        switch (voiceAssistantIntent(text)) {
+          case VoiceAssistantIntent.form:
+            return {'kind': 'form'};
+          case VoiceAssistantIntent.draft:
+            return {
+              'kind': 'draft',
+              'matches': await _voiceDrafts(
+                api,
+                text,
+                data['source'] as String?,
+              ),
+            };
+          case VoiceAssistantIntent.cell:
+            return {'kind': 'cell', 'address': address};
+          case VoiceAssistantIntent.stock:
+            final query = stripVoiceLookupCell(text);
+            if (address != null && !namesVoiceStockProduct(query)) {
+              return {'kind': 'cell', 'address': address};
+            }
+            final products = await api.products('');
+            final matches = matchVoiceStockProducts(query, products);
+            if (matches.isEmpty) {
+              final sample = products.firstOrNull?.name;
+              throw WarehouseApiException(
+                sample == null
+                    ? 'В каталоге этой базы пока нет товаров.'
+                    : 'Товар не найден в каталоге этой базы. Попробуйте «Сколько товара „$sample“?»',
+              );
+            }
+            return {
+              'kind': 'stock',
+              'address': address,
+              'matches': [
+                for (final product in matches)
+                  {
+                    'id': product.id,
+                    'name': product.name,
+                    'barcode': product.barcode,
+                  },
+              ],
+            };
         }
       case 'placement':
         final quantity = _quantity(data);
+        final fromAddress = data['from'] as String?;
         final products = await api.products('');
         final product = products
             .where((product) => product.id == data['productId'])
@@ -379,6 +457,7 @@ $adapter
           api,
           product,
           quantity,
+          fromAddress: fromAddress,
           uniqueName:
               products.where((item) => item.name == product.name).length == 1,
         );
@@ -399,12 +478,85 @@ $adapter
             quantity: _quantity(data),
             from: data['from'] as String?,
             to: data['to'] as String?,
+            urgent: data['urgent'] == true,
           ),
         );
         return _taskJson(task);
       default:
         throw const WarehouseApiException('Действие недоступно.');
     }
+  }
+
+  Future<List<Json>> _voiceDrafts(
+    WarehouseApi api,
+    String text,
+    String? source,
+  ) async {
+    final (products, cells) = await (api.products(''), api.cells()).wait;
+    try {
+      return [
+        for (final (product: product, task: task) in await resolveVoiceTask(
+          text,
+          products,
+          cells,
+          readCell: api.cellItems,
+          defaultSource: source,
+        ))
+          {
+            'type': task.type.code,
+            'productId': product.id,
+            'name': product.name,
+            'barcode': product.barcode,
+            'category': product.category,
+            'quantity': task.quantity,
+            'from': task.from,
+            'to': task.to,
+          },
+      ];
+    } on FormatException catch (error) {
+      throw WarehouseApiException(error.message);
+    }
+  }
+
+  Future<String> _readTheme() async {
+    try {
+      final directory = await operatorStorageDirectory();
+      if (directory != null) {
+        final file = File.fromUri(directory.uri.resolve('theme.txt'));
+        if (await file.exists() &&
+            (await file.readAsString()).trim() == 'light') {
+          return 'light';
+        }
+      }
+    } on FileSystemException {
+      // Use the default theme if the preference cannot be read.
+    } on PlatformException {
+      // Use the default theme if storage is unavailable.
+    } on MissingPluginException {
+      // Use the default theme if native storage is unavailable.
+    }
+    return 'dark';
+  }
+
+  Future<void> _saveTheme(String theme) async {
+    try {
+      final directory = await operatorStorageDirectory();
+      if (directory != null) {
+        await directory.create(recursive: true);
+        final file = File.fromUri(directory.uri.resolve('theme.txt'));
+        await file.writeAsString(theme, flush: true);
+        return;
+      }
+    } on FileSystemException {
+      // The WebView keeps the selected theme for the current session.
+    } on PlatformException {
+      // The WebView keeps the selected theme for the current session.
+    } on MissingPluginException {
+      // The WebView keeps the selected theme for the current session.
+    }
+    throw const WarehouseApiException(
+      'Не удалось сохранить тему на этом компьютере.',
+    );
   }
 
   int _quantity(Map<dynamic, dynamic> data) {
@@ -432,6 +584,7 @@ $adapter
     'id': task.id,
     'type': task.type.label,
     'product': task.productName,
+    'productId': task.productId,
     'qty': task.plannedQuantity,
     'actual': task.actualQuantity,
     'from': task.from,
@@ -440,10 +593,13 @@ $adapter
     'employeeId': task.employee?.id,
     'employeeName': task.employee?.label,
     'startedAt': task.startedAt?.toUtc().toIso8601String(),
+    'assignmentId': task.assignmentId,
+    'urgent': task.urgent,
   };
 
   @override
   void dispose() {
+    unawaited(_operatorSpeech.cancel());
     if (WindowsClipboardHistory.instance.pasteInWebView == _paste) {
       WindowsClipboardHistory.instance.pasteInWebView = null;
     }

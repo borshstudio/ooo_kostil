@@ -16,6 +16,9 @@ class _VoiceApi extends DemoWarehouseApi {
   @override
   Future<List<Product>> products(String query) async => _products;
   @override
+  Future<List<CellItem>> cellItems(String address) async =>
+      address == 'A-1-3' ? const [CellItem('p1', 'Клавиатура', 5)] : [];
+  @override
   Future<WarehouseTask> createTask(TaskDraft draft) async {
     submitted = draft;
     return super.createTask(draft);
@@ -23,6 +26,104 @@ class _VoiceApi extends DemoWarehouseApi {
 }
 
 void main() {
+  test(
+    'Mixed spoken addresses preserve quantity and filter the source inventory',
+    () async {
+      const cells = [
+        WarehouseCell('A-1-3', 'A', 1, 3, true),
+        WarehouseCell('A-1-2', 'A', 1, 2, false),
+      ];
+      const products = [
+        Product('plain', 'Кукуруза консервированная'),
+        Product('large', 'Кукуруза консервированная 1 л'),
+        Product('standard', 'Кукуруза консервированная стандарт'),
+        Product('economy', 'Кукуруза консервированная эконом'),
+        Product('water', 'Вода питьевая'),
+      ];
+      const speech =
+          'Перемести из ячейки A1 три кукурузу три штуки в ячейку а один два';
+      final matches = await resolveVoiceTask(
+        speech,
+        products,
+        cells,
+        readCell: (address) async {
+          expect(address, 'A-1-3');
+          return const [
+            CellItem('large', 'Кукуруза консервированная 1 л', 5),
+            CellItem('standard', 'Кукуруза консервированная стандарт', 0),
+            CellItem('economy', 'Кукуруза консервированная эконом', 4),
+            CellItem('water', 'Вода питьевая', 7),
+          ];
+        },
+      );
+      expect(matches.map((match) => match.product.id), ['large', 'economy']);
+      for (final match in matches) {
+        expect(
+          (match.task.from, match.task.to, match.task.quantity),
+          ('A-1-3', 'A-1-2', 3),
+        );
+      }
+      final pick = await resolveVoiceTask(
+        'Отбери три кукурузы',
+        products,
+        cells,
+        defaultSource: 'A-1-3',
+        readCell: (_) async => const [
+          CellItem('large', 'Кукуруза консервированная 1 л', 5),
+        ],
+      );
+      expect(
+        (pick.single.product.id, pick.single.task.from),
+        ('large', 'A-1-3'),
+      );
+      await expectLater(
+        resolveVoiceTask(
+          speech,
+          products,
+          cells,
+          readCell: (_) async => const [CellItem('water', 'Вода питьевая', 5)],
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'message',
+            contains('A-1-3'),
+          ),
+        ),
+      );
+    },
+  );
+
+  test('Fills the spoken cell without inventing a missing quantity', () {
+    const cells = [WarehouseCell('A-1-2', 'A', 1, 2, false)];
+    const products = [
+      Product('note', 'Блокнот 1 л'),
+      Product('aa', 'Батарейки AA'),
+      Product('aaa', 'Батарейки AAA'),
+    ];
+    for (final speech in [
+      'Разместить блокнот в ячейке а один два',
+      'Разместить блокнот в ячейке а 1 2',
+    ]) {
+      final task = parseVoiceTask(speech, products, cells);
+      expect((task.productId, task.to, task.quantity), ('note', 'A-1-2', null));
+    }
+    final alternatives = matchVoiceTask(
+      'Разместить батарейки а в ячейке один два',
+      products,
+      cells,
+    );
+    expect(alternatives.map((match) => match.product.id), ['aa', 'aaa']);
+    expect(alternatives.map((match) => match.task.to), ['A-1-2', 'A-1-2']);
+    expect(alternatives.map((match) => match.task.quantity), [null, null]);
+    final withQuantity = parseVoiceTask(
+      'Разместить пять блокнотов а в ячейке один два',
+      products,
+      cells,
+    );
+    expect((withQuantity.to, withQuantity.quantity), ('A-1-2', 5));
+  });
+
   test('Parses a catalog item spoken in the genitive plural', () {
     final draft = parseVoiceTask(
       'Разместить десять коробок упаковочных в А один два',
@@ -105,6 +206,50 @@ void main() {
       _cells,
     );
     expect((task.productId, task.from, task.to), ('p1', 'A-1-3', 'B-1-2'));
+  });
+
+  test('Recognizes different word forms and positions of the command', () {
+    for (final (speech, type) in [
+      ('Пять клавиатур в A-1-3, пожалуйста, разместите', OperationType.putaway),
+      ('Из A-1-3 в B-1-2 пять клавиатур перенеси', OperationType.move),
+      ('Две мыши из Б-1-2 отбери', OperationType.pick),
+      ('Задание на отбор двух мышей из Б-1-2', OperationType.pick),
+    ]) {
+      expect(parseVoiceTask(speech, _products, _cells).type, type);
+    }
+  });
+
+  test('Returns relevant variants and resolves an exact model or SKU', () {
+    const products = [
+      Product('aa', 'Батарейки AA (SKU-001)'),
+      Product('aaa', 'Батарейки AAA (SKU-002)'),
+      Product('other', 'Клавиатура'),
+    ];
+    final options = matchVoiceTask(
+      'Пять батареек из B-1-2, пожалуйста, выдай',
+      products,
+      _cells,
+    );
+    expect(options.map((option) => option.product.id), ['aa', 'aaa']);
+    expect(options.map((option) => option.task.quantity), [5, 5]);
+    expect(options.map((option) => option.task.from), ['B-1-2', 'B-1-2']);
+    expect(
+      parseVoiceTask('Размести 5 батареек AAA', products, _cells).productId,
+      'aaa',
+    );
+    expect(
+      parseVoiceTask('Положи 5 SKU-001', products, _cells).productId,
+      'aa',
+    );
+  });
+
+  test('Distinguishes a quantity from a number in the product name', () {
+    const products = [Product('a', 'Блокнот 1 л'), Product('b', 'Блокнот 2 л')];
+    final task = parseVoiceTask('Размести 5 блокнотов 1 л', products, _cells);
+    expect((task.productId, task.quantity), ('a', 5));
+    final options = matchVoiceTask('Блокнотов 2 размести', products, _cells);
+    expect(options.map((match) => match.product.id), ['a', 'b']);
+    expect(options.map((match) => match.task.quantity), [2, 2]);
   });
 
   testWidgets('Transcript fills editable form before explicit submission', (

@@ -261,12 +261,14 @@ try {
     await waitText('#dashboard-stats', '40');
     await click('#dashboard-stats [data-section="today"]');
     await waitFrame(3);
-    assert.equal(await inspect(q('#analytics-period') + '.value'), 'today');
+    assert.equal(await inspect(q('#dashboard-period') + '.value'), 'today');
+    assert.equal(await inspect(q('#dashboard-journal') + '.open'), true);
+    assert.deepEqual(await inspect('[...document.querySelectorAll(".analytics-grid article")].map(article => article.id)'), ['analytics-zones', 'analytics-tasks']);
     await waitText('#analytics-zone-rows', 'из 20');
     await pointerClick('#dashboard-period-choice');
-    await waitText(optionAt('dashboard-period', 1), 'За 7 дней');
+    await waitText(optionAt('dashboard-period', 2), 'За 7 дней');
     await windowBlur('#dashboard-period-choice');
-    await pointerClick(optionAt('dashboard-period', 1));
+    await pointerClick(optionAt('dashboard-period', 2));
     await waitText('#dashboard-period-choice', 'За 7 дней');
     await pointerClick('#dashboard-period-choice');
     await pointerClick('#frame3 h2');
@@ -492,6 +494,8 @@ try {
     await waitText('#live-type-choice', 'Перемещение');
     await choose('live-from', 'а 1 2', 'A-1-2');
     assert.equal(await value('#live-from'), 'A-1-2');
+    await until('Movement only lists products from its source cell', () =>
+      inspect(`[...document.querySelector('#live-order-product').options].filter(o => o.value).map(o => o.value).join('|') === ${JSON.stringify(box.id)}`));
     await click('#live-type-choice');
     await click(optionAt('live-type', 0));
     quantities.clear();
@@ -529,6 +533,7 @@ try {
     await draftFromVoice('Отобрать три коробки упаковочные из А один два');
     assert.equal(await value('#live-type'), 'PICK');
     assert.equal(await value('#live-from'), 'A-1-2');
+    assert.deepEqual(await inspect(`[...document.querySelector('#live-order-product').options].filter(o => o.value).map(o => o.value)`), [box.id]);
     await submit(3);
     completeTask('PICK', 3);
     await showMap();
@@ -541,9 +546,10 @@ try {
     assert.match(records[1], /Перемещение[\s\S]*A-1-1 → A-1-2[\s\S]*4 шт/);
     assert.match(records[2], /Размещение[\s\S]*A-1-1[\s\S]*10 шт/);
 
-    await click(action(3, 'ord-add'));
-    await waitFrame(8);
-    await until('Form products not loaded', () => inspect(q('#live-order-product') + '.options.length === ' + (products.length + 1)));
+    assert.equal(await inspect(`Boolean(${q(action(3, 'ord-add'))})`), false);
+    await click('#frame3 [data-nav="5"]');
+    await waitFrame(5);
+    await openForm();
     await draftFromVoice('Отобрать одну коробку упаковочную из А один два');
     losePost = true;
     await submit(4);

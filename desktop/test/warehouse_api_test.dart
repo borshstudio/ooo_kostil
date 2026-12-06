@@ -9,6 +9,43 @@ import 'package:smart_warehouse_desktop/warehouse.dart';
 import 'package:smart_warehouse_desktop/warehouse_api.dart';
 
 void main() {
+  test('Срочное задание передаётся в 1С и читается из ответа', () async {
+    final api = HttpWarehouseApi(
+      Uri.parse('https://warehouse.example/hs/wms'),
+      username: 'operator',
+      password: 'fixture-password',
+      client: MockClient((request) async {
+        expect(request.method, 'POST');
+        expect(request.url.path, '/hs/wms/tasks');
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['urgent'], isTrue);
+        return http.Response(
+          jsonEncode({
+            ...body,
+            'id': 't1',
+            'status': 'OPEN',
+            'productName': 'Вода',
+            'assignmentId': null,
+          }),
+          201,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+    addTearDown(api.close);
+    final task = await api.createTask(
+      const TaskDraft(
+        type: OperationType.putaway,
+        productId: 'p1',
+        quantity: 3,
+        to: 'A-1-2',
+        urgent: true,
+      ),
+    );
+    expect(task.urgent, isTrue);
+    expect(task.assignmentId, isNull);
+  });
+
   test(
     'Штрихкод передаётся строкой, исполнитель читается из заданий и журнала',
     () async {
