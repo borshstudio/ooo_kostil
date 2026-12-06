@@ -7,12 +7,26 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sklad_mobile/main.dart';
 import 'package:sklad_mobile/picking_route.dart';
+import 'package:sklad_mobile/warehouse.dart';
 import 'package:sklad_mobile/warehouse_api.dart';
+import 'package:sklad_mobile/warehouse_map_2d.dart';
 import 'package:sklad_mobile/warehouse_map_3d.dart';
 import 'package:sklad_mobile/warehouse_scene.dart';
 
 import 'cell_scan_test_helper.dart';
 import 'shift_test_helper.dart';
+
+final _warehouseCells = <MapCell>[
+  for (final zone in ['A', 'B'])
+    for (var column = 1; column <= 20; column++)
+      (
+        address: '$zone-1-$column',
+        zone: zone,
+        row: 1,
+        column: column,
+        occupied: zone == 'A' ? column >= 3 : column <= 12,
+      ),
+];
 
 void main() {
   testWidgets('map gestures, rotation lock and focus preserve the route', (
@@ -160,6 +174,10 @@ void main() {
   testWidgets('the live map includes only tasks the picker selected', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final warehouse = WarehouseApi(
       Uri.parse('https://warehouse.test/hs/wms/'),
       username: 'worker',
@@ -167,25 +185,19 @@ void main() {
       client: MockClient((request) async {
         final response = switch (request.url.path) {
           '/hs/wms/cells' => [
-            {
-              'address': 'A-1-1',
-              'zone': 'A',
-              'row': 1,
-              'column': 1,
-              'occupied': true,
-            },
-            {
-              'address': 'A-1-2',
-              'zone': 'A',
-              'row': 1,
-              'column': 2,
-              'occupied': false,
-            },
+            for (final cell in _warehouseCells)
+              {
+                'address': cell.address,
+                'zone': cell.zone,
+                'row': cell.row,
+                'column': cell.column,
+                'occupied': cell.occupied,
+              },
           ],
           '/hs/wms/tasks' => [
             for (final (address, product) in [
               ('A-1-1', 'Первый товар'),
-              ('A-1-2', 'Второй товар'),
+              ('B-1-20', 'Второй товар'),
             ])
               {
                 'id': address,
@@ -209,6 +221,30 @@ void main() {
     await tester.pumpAndSettle();
     await startTestShift(tester);
     await tapWorkspaceIcon(tester, 'Карта');
+    expect(find.text('Ориентировочная схема'), findsOneWidget);
+    expect(find.text('A-1-20'), findsOneWidget);
+    expect(find.text('B-1-20'), findsOneWidget);
+    expect(find.text('Сектор A'), findsOneWidget);
+    expect(find.text('18 из 20 занято'), findsOneWidget);
+    expect(find.text('12 из 20 занято'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('A-1-20')).dy,
+      tester.getCenter(find.text('A-1-10')).dy,
+    );
+    final viewport = find.descendant(
+      of: find.byType(WarehouseMap2d),
+      matching: find.byType(SingleChildScrollView),
+    );
+    final firstCell = tester.getCenter(find.text('A-1-1'));
+    final secondRow = tester.getCenter(find.text('B-1-1'));
+    expect(firstCell.dx, secondRow.dx);
+    await tester.drag(viewport, const Offset(-180, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.text('A-1-1')).dx, lessThan(firstCell.dx));
+    expect(
+      tester.getCenter(find.text('A-1-1')).dx,
+      tester.getCenter(find.text('B-1-1')).dx,
+    );
     expect(find.text('Перейти к отбору'), findsNothing);
     await tester.tap(find.text('Выбрать задания'));
     await tester.pumpAndSettle();
@@ -219,7 +255,82 @@ void main() {
     expect(find.text('Второй товар · 1 шт.'), findsOneWidget);
     expect(find.text('Первый товар · 1 шт.'), findsNothing);
     expect(find.text('По данным 1С ячейка пуста.'), findsOneWidget);
+    await tester.tap(find.text('Показать ячейку'));
+    await tester.pumpAndSettle();
+    final lastCell = find.descendant(
+      of: viewport,
+      matching: find.text('B-1-20'),
+    );
+    expect(
+      tester.getRect(viewport).contains(tester.getCenter(lastCell)),
+      isTrue,
+    );
+    final plan = tester.widget<WarehouseMap2d>(find.byType(WarehouseMap2d));
+    await tester.tap(find.text('3D'));
+    await tester.pumpAndSettle();
+    final scene = tester.widget<WarehouseMap3d>(find.byType(WarehouseMap3d));
+    expect(scene.layout, same(plan.layout));
+    expect(scene.route.path, plan.route.path);
+    final rendered = find.byWidgetPredicate(
+      (widget) =>
+          widget is CustomPaint && widget.painter is WarehouseScenePainter,
+    );
+    WarehouseScenePainter painter() =>
+        tester.widget<CustomPaint>(rendered).painter! as WarehouseScenePainter;
+    expect(painter().zoom, greaterThan(2));
+    final orientation = painter().orientation;
+    await tester.drag(rendered, const Offset(-145, 0));
+    await tester.pumpAndSettle();
+    expect(painter().pan.dx, lessThan(0));
+    expect(painter().orientation, orientation);
+    final center = tester.getCenter(rendered);
+    final left = await tester.startGesture(center - const Offset(105, 0));
+    final right = await tester.startGesture(center + const Offset(105, 0));
+    for (final span in [75.0, 50.0, 30.0, 16.0]) {
+      await left.moveTo(center - Offset(span, 0));
+      await right.moveTo(center + Offset(span, 0));
+      await tester.pump();
+    }
+    await left.up();
+    await right.up();
+    await tester.pumpAndSettle();
+    expect(painter().zoom, lessThanOrEqualTo(1));
   });
+
+  test(
+    'large rack rows face the shared aisle and retain all source addresses',
+    () {
+      final layout = WarehouseLayout(_warehouseCells.reversed.toList());
+      expect(layout.tiles, hasLength(40));
+      expect(layout.racks.map((rack) => (rack.zone, rack.width)), [
+        ('A', 20),
+        ('B', 20),
+      ]);
+      expect(layout.width, 22);
+      expect(layout.height, 6);
+      expect(layout.restArea, const Point(0, 2));
+      expect(layout.access('A-1-1'), const Point(1, 2));
+      expect(layout.access('B-1-1'), const Point(1, 3));
+
+      final route = layout.plan(_warehouseCells.map((cell) => cell.address));
+      expect(route.stops, hasLength(40));
+      expect(route.path.first, layout.restArea);
+      expect(route.path.every(layout.isAisle), isTrue);
+      final transfer = layout.plan(['B-1-20'], fromAddress: 'A-1-20');
+      expect(transfer.path.first, layout.access('A-1-20'));
+      expect(transfer.path.last, layout.access('B-1-20'));
+      expect(transfer.path.every(layout.isAisle), isTrue);
+
+      final withoutSlot = WarehouseLayout(
+        _warehouseCells.where((cell) => cell.address != 'A-1-2').toList(),
+      );
+      expect(withoutSlot.tiles['A-1-10']!.point, layout.tiles['A-1-10']!.point);
+      expect(
+        withoutSlot.tiles['A-1-11']!.point.y,
+        layout.tiles['A-1-11']!.point.y,
+      );
+    },
+  );
 
   test(
     'plans the shortest open route using only aisles and one stop per cell',

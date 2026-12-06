@@ -288,6 +288,10 @@ class Workbench extends StatefulWidget {
 
 class _WorkbenchState extends State<Workbench> {
   static const _operatorChannel = MethodChannel('sklad_mobile/operator');
+  static const _operatorPhone = String.fromEnvironment(
+    'WMS_OPERATOR_PHONE',
+    defaultValue: '+73222285267',
+  );
   final _pending = <String, ConfirmationAttempt>{};
   final _taskProgress = <String, TaskExecutionProgress>{};
   final _resolved = <String>{};
@@ -303,7 +307,6 @@ class _WorkbenchState extends State<Workbench> {
   bool _voiceOpen = false;
   bool _shiftActive = false;
   bool _quickActionsOpen = false;
-  String _operatorPhone = const String.fromEnvironment('WMS_OPERATOR_PHONE');
   Future<void>? _taskRefresh;
   Future<void>? _historyRefresh;
   int _taskRevision = 0;
@@ -639,9 +642,7 @@ class _WorkbenchState extends State<Workbench> {
   }
 
   Future<void> _contactOperator() async {
-    final phone = await askOperatorNumber(context, _operatorPhone);
-    if (!mounted || phone == null) return;
-    _operatorPhone = phone;
+    final phone = _operatorPhone.replaceAll(RegExp(r'[\s().-]'), '');
     try {
       await _operatorChannel.invokeMethod<void>('dial', phone);
     } on PlatformException {
@@ -711,6 +712,10 @@ class _WorkbenchState extends State<Workbench> {
       for (final task in _tasks) task.id: task,
       for (final entry in _pending.entries) entry.key: entry.value.task,
     };
+    final orderedTasks = [
+      ...tasks.values.where((task) => task.urgent),
+      ...tasks.values.where((task) => !task.urgent),
+    ];
     final onOrders = _tab.isOrders && !_voiceOpen;
     final backToOrders = BackButton(onPressed: () => _goToTab(_ordersTab));
     return PopScope(
@@ -754,7 +759,7 @@ class _WorkbenchState extends State<Workbench> {
                     for (final stage in [OrderStage.active, OrderStage.fresh])
                       TaskList(
                         stage: stage,
-                        tasks: tasks.values
+                        tasks: orderedTasks
                             .where(
                               (task) =>
                                   (task.assigned ||

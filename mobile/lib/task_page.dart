@@ -491,54 +491,35 @@ class _TaskPageState extends State<TaskPage> {
     final fact =
         task.actualQty ??
         (_accepted ? _attempt?.request.quantity ?? _progress.quantity : null);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        WarehouseSurface(
-          radius: 18,
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Заказ №${task.id}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  WarehouseBadge(stage),
-                ],
-              ),
-              const SizedBox(height: 5),
-              Text(
-                '${task.type.label} · ${task.productName}',
-                style: const TextStyle(color: wmsMuted),
-              ),
-            ],
+    final rows = [
+      ('Приоритет', task.priorityLabel),
+      ('Операция', task.type.label),
+      ('Товар', task.productName),
+      ('План', '${task.plannedQty} шт.'),
+      if (task.from case final from?) ('Откуда', from),
+      if (task.to case final to?) ('Куда', to),
+      if (fact != null) ('Факт', '$fact шт.'),
+    ];
+    return WarehouseSurface(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 2),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 7),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text('Статус', style: TextStyle(color: wmsMuted)),
+                ),
+                WarehouseBadge(stage),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
-        WarehouseSurface(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 2),
-          child: Column(
-            children: [
-              _DetailRow('План', '${task.plannedQty} шт.'),
-              if (task.from case final from?) _DetailRow('Откуда', from),
-              if (task.to case final to?) _DetailRow('Куда', to),
-              _DetailRow('Номер задания', task.id, last: fact == null),
-              if (fact != null) _DetailRow('Факт', '$fact шт.', last: true),
-            ],
-          ),
-        ),
-      ],
+          const Divider(),
+          for (final (index, (label, value)) in rows.indexed)
+            _DetailRow(label, value, last: index == rows.length - 1),
+        ],
+      ),
     );
   }
 
@@ -558,7 +539,7 @@ class _TaskPageState extends State<TaskPage> {
             'Заказ доступен только для просмотра',
             style: TextStyle(color: wmsMuted),
           ),
-        if (_error case final message?) Text(message),
+        if (_error case final message?) _errorText(message),
         const SizedBox(height: 12),
         if (_completed == null)
           OutlinedButton(
@@ -619,13 +600,21 @@ class _TaskPageState extends State<TaskPage> {
             'Есть ${location.quantity} шт. в ${location.address}. Для смены адреса обратитесь к оператору.',
           ),
         ),
-      if (pending && !_busy)
-        Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: Text(
-            needsReconciliation ? 'Сначала проверьте состояние задания в 1С.' : 'Итог пока неизвестен. Повторите отправку, чтобы получить результат.',
+      if (pending && !_busy) ...[
+        if (_error == null)
+          _errorText(
+            'Итог пока неизвестен. Повторите отправку, чтобы получить результат.',
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              needsReconciliation
+                  ? 'Сначала проверьте состояние задания в 1С.'
+                  : 'Итог пока неизвестен. Повторите отправку, чтобы получить результат.',
+            ),
           ),
-        ),
+      ],
       const SizedBox(height: 8),
       FilledButton(
         onPressed:
@@ -648,9 +637,20 @@ class _TaskPageState extends State<TaskPage> {
 
   Widget _errorText(String message) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 7),
-    child: Text(
-      message,
-      style: TextStyle(color: warehouseTheme.colorScheme.error),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          message,
+          style: TextStyle(color: warehouseTheme.colorScheme.error),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Заказ №${_task.id}',
+          style: const TextStyle(color: wmsMuted, fontSize: 12),
+        ),
+      ],
     ),
   );
 
@@ -712,6 +712,7 @@ class _TaskPageState extends State<TaskPage> {
                 child: WarehouseScanner(
                   cellQr: !isProduct,
                   onDetect: _onCapture,
+                  buildError: _errorText,
                 ),
               ),
               const SizedBox(height: 8),

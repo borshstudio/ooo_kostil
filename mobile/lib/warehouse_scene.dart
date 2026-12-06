@@ -47,15 +47,19 @@ class WarehouseScenePainter extends CustomPainter {
 
   static final _overview = _Projection(initialWarehouseOrientation());
 
-  _Projection _camera(Size size) {
+  _Projection _baseCamera(Size size) {
     final camera = _Projection(orientation);
     final target = focused ? layout.tiles[nextAddress]?.point : null;
     final right = layout.width - 0.25;
     final center = target == null
         ? _point((0.2 + right) / 2, layout.height / 2, _rackHeight / 2)
-        : _point(target.x + 0.5, target.y + 0.9, 0.45);
+        : _point(
+            target.x + 0.5,
+            target.y + (layout.access(nextAddress!)!.y > target.y ? 0.9 : 0.1),
+            0.45,
+          );
     final double scale;
-    if (target == null) {
+    if (target == null || layout.wide) {
       // Keep the overview scale stable as the scene rotates.
       final bounds = _bounds([
         for (final x in [0.2, right])
@@ -71,8 +75,32 @@ class WarehouseScenePainter extends CustomPainter {
     }
     camera
       ..scale = max(scale, 1) * zoom
-      ..offset =
-          size.center(Offset.zero) - camera.raw(center) * camera.scale + pan;
+      ..offset = size.center(Offset.zero) - camera.raw(center) * camera.scale;
+    return camera;
+  }
+
+  Offset boundedPan(Size size) => _boundPan(_baseCamera(size), size);
+
+  Offset _boundPan(_Projection camera, Size size) {
+    final bounds = _bounds([
+      for (final x in [0.0, layout.width.toDouble()])
+        for (final y in [0.0, layout.height.toDouble()])
+          for (final z in [0.0, _rackHeight]) camera.project(_point(x, y, z)),
+    ]);
+    double axis(double value, double start, double end, double extent) {
+      if (end - start <= extent - 24) return extent / 2 - (start + end) / 2;
+      return value.clamp(min(0.0, extent - 12 - end), max(0.0, 12 - start));
+    }
+
+    return Offset(
+      axis(pan.dx, bounds.left, bounds.right, size.width),
+      axis(pan.dy, bounds.top, bounds.bottom, size.height),
+    );
+  }
+
+  _Projection _camera(Size size) {
+    final camera = _baseCamera(size);
+    camera.offset += layout.wide ? _boundPan(camera, size) : pan;
     return camera;
   }
 
@@ -310,17 +338,15 @@ class WarehouseScenePainter extends CustomPainter {
   void _drawLabels(Canvas canvas, _Projection camera, Size size) {
     final viewport = Offset.zero & size;
     final placed = <Rect>[];
-    final zones = <String, (int, int)>{
-      for (final rack in layout.racks) rack.zone: (rack.left, rack.width),
-    };
-    for (final zone in zones.entries) {
-      final (left, width) = zone.value;
-      final anchor = camera.project(_point(left + width / 2, 0.45));
+    for (final rack in layout.zoneLabels.values) {
+      final anchor = camera.project(
+        _point(rack.left + rack.width / 2, rack.y - 0.38),
+      );
       if (viewport.contains(anchor)) {
         placed.add(
           _badge(
             canvas,
-            'Зона ${zone.key}',
+            'Зона ${rack.zone}',
             anchor,
             fill: const Color(0xE6252526),
             text: wmsText,
@@ -348,9 +374,7 @@ class WarehouseScenePainter extends CustomPainter {
     if (route.startAddress case final address? when address != nextAddress) {
       final tile = layout.tiles[address]!;
       final start = camera.project(_center(route.path.first));
-      final edge = camera.project(
-        _point(tile.point.x + .5, tile.point.y + .84, .16),
-      );
+      final edge = camera.project(_entry(tile.point, route.path.first, .16));
       if (viewport.contains(start)) {
         canvas.drawLine(
           edge,
@@ -375,9 +399,7 @@ class WarehouseScenePainter extends CustomPainter {
       final tile = layout.tiles[stop.address]!;
       final active = stop.address == nextAddress;
       final approach = camera.project(_center(stop.point));
-      final front = camera.project(
-        _point(tile.point.x + .5, tile.point.y + .84, .48),
-      );
+      final front = camera.project(_entry(tile.point, stop.point, .48));
       if (!viewport.contains(approach) && !viewport.contains(front)) continue;
       final lead = front - approach;
       if (lead.distance > 1) {
@@ -508,6 +530,9 @@ class WarehouseScenePainter extends CustomPainter {
       pan != old.pan ||
       focused != old.focused;
 }
+
+_Vertex _entry(GridPoint point, GridPoint approach, double height) =>
+    _point(point.x + .5, point.y + (approach.y > point.y ? .84 : .16), height);
 
 class _Projection {
   _Projection(this.orientation);

@@ -81,6 +81,7 @@ void main() {
               'productId': 'p1',
               'productName': 'Bearing',
               'plannedQty': 1,
+              'urgent': true,
               'from': 'A-1-1',
               'to': 'A-1-2',
               'employeeId': 'worker-1',
@@ -98,6 +99,7 @@ void main() {
       ));
       final task = await api.start('t1');
       expect(task.assigned, isTrue);
+      expect(task.urgent, isTrue);
       expect(task.employeeId, 'worker-1');
       expect(task.employeeFirstName, 'Ivan');
       expect(task.employeeLastName, 'Petrov');
@@ -147,6 +149,7 @@ void main() {
     addTearDown(api.close);
     final task = (await api.completedTasks()).single;
     expect(task.done, isTrue);
+    expect(task.urgent, isFalse);
     expect(task.actualQty, 3);
   });
 

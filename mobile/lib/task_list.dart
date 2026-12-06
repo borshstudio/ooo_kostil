@@ -152,7 +152,20 @@ class WarehouseTaskCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 4),
-          Text('${task.actualQty ?? task.plannedQty} шт.', style: caption),
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            children: [
+              Text('${task.actualQty ?? task.plannedQty} шт.', style: caption),
+              if (stage != OrderStage.done)
+                Text(
+                  'Приоритет: ${task.priorityLabel}',
+                  style: task.urgent
+                      ? caption?.copyWith(color: wmsAccent)
+                      : caption,
+                ),
+            ],
+          ),
           if (pending)
             const Padding(
               padding: EdgeInsets.only(top: 6),
