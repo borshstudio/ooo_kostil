@@ -230,6 +230,9 @@ def warehouse_checks(api, fixture):
     check(any(row["id"] == placement["id"] for row in api.call("WORKER", "/tasks?status=OPEN")), "Открытое задание отсутствует в списке")
     check(placement["urgent"] is False, "При пропуске urgent по умолчанию ожидается false")
     placement_path = f"/tasks/{placement['id']}/confirm"
+    placement_scan = f"/tasks/{placement['id']}/scan"
+    api.call("WORKER", placement_scan, body={"code": wrong_code}, status=409, error="WRONG_PRODUCT")
+    check(api.call("WORKER", placement_scan, body={"code": old_code})["productId"] == product, "Штрихкод размещения не проверен")
     payload = {"actualQty": 10, "from": None, "to": first}
     api.call("OPERATOR", placement_path, body=payload, key=str(uuid4()), status=403, error="FORBIDDEN")
     api.call("WORKER", placement_path, body=payload, status=400, error="INVALID_IDEMPOTENCY_KEY")
@@ -240,8 +243,9 @@ def warehouse_checks(api, fixture):
     check(snapshot(api, first, second, product) == (0, 0, 0), "Отклонённое размещение изменило остатки или журнал")
 
     key = str(uuid4())
-    done = confirm(api, placement, 10, key=key)
-    retry = api.call("WORKER", placement_path, body={"to": first, "from": None, "actualQty": 10}, key=key)
+    confirm(api, placement, 10, code=wrong_code, status=409, error="WRONG_PRODUCT")
+    done = confirm(api, placement, 10, code=old_code, key=key)
+    retry = api.call("WORKER", placement_path, body={"to": first, "from": None, "actualQty": 10, "code": old_code}, key=key)
     check(retry == done and done["status"] == "DONE", "Повтор после потери ответа вернул другой результат")
     check(done["employeeId"], "Подтверждение свободного задания не сохранило исполнителя")
     check(done["startedAt"] is None, "Прямое подтверждение записало время начала")
@@ -250,6 +254,8 @@ def warehouse_checks(api, fixture):
     check(snapshot(api, first, second, product) == (10, 0, 1), "Неверный результат размещения")
 
     movement = task(api, "MOVE", product, 4, source=first, target=second)
+    movement_scan = f"/tasks/{movement['id']}/scan"
+    check(api.call("WORKER", movement_scan, body={"code": old_code})["productId"] == product, "Штрихкод перемещения не проверен")
     second_worker = "WORKER2" if "WORKER2" in api.auth else "WORKER"
     if second_worker == "WORKER2":
         owner, other, started = check_concurrent_start(api, movement)

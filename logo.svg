@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="logo-title">
+  <title id="logo-title">УмныйСклад</title>
+  <rect x="1" y="1" width="126" height="126" rx="25" fill="#211610" stroke="#9f4b2d" stroke-width="2"/>
+  <svg x="13" y="23" width="102" height="82" viewBox="175 72 472 377">
+    <g fill="#fff1e5">
+      <path d="M237 155 L263 115 H334 L292 421 H258 L294 155 Z M185 220 L209 177 H277 L243 421 H209 L236 220 Z"/>
+      <path d="M326 177 A176 176 0 0 1 535 87 L499 182 A79 79 0 0 0 404 220 Z"/>
+      <path d="M398 239 A78 78 0 0 0 528 302 L573 314 A126 126 0 0 1 391 350 A126 126 0 0 1 374 226 Z"/>
+      <path d="M417 371 Q434 380 451 381 L449 428 Q419 425 393 410 Z"/>
+    </g>
+    <g fill="#ff4d24">
+      <path d="M557 106 A176 176 0 0 1 636 190 L520 241 L504 225 Z"/>
+      <path d="M347 209 L374 226 A126 126 0 0 0 400 353 L380 383 A176 176 0 0 1 347 209 Z"/>
+      <path d="M583 317 L637 331 A176 176 0 0 1 460 439 L462 381 A126 126 0 0 0 583 317 Z"/>
+    </g>
+  </svg>
+</svg>

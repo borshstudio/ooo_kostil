@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#161210">
+<title>УмныйСклад — архитектура проекта</title>
+<style>
+:root {
+  color-scheme: dark;
+  --ink: #fff1e5;
+  --muted: #cbb8aa;
+  --paper: #161210;
+  --surface: #1d1714;
+  --panel: #251b16;
+  --line: #51372d;
+  --accent: #ff9a67;
+  --orange: #ff5b24;
+  --orange-ink: #25130c;
+  --denied: #ffb59d;
+  --sans: 'Segoe UI', system-ui, sans-serif;
+  --display: 'Arial Black', 'Segoe UI Black', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'Cascadia Mono', Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font: 16px/1.6 var(--sans);
+  color: var(--ink);
+  background: radial-gradient(ellipse 32rem 42rem at 0% 40rem, #81210655, transparent 85%), radial-gradient(ellipse 25rem 42rem at 100% 69rem, #ad2b1050, transparent 88%), var(--paper);
+}
+a { color: var(--accent); text-underline-offset: .25em; }
+button { color: inherit; font: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid #ffc998; outline-offset: 4px; }
+.wrap { width: min(1190px, calc(100% - 96px)); margin-inline: auto; }
+.hero { padding-top: 42px; }
+.hero > .wrap {
+  position: relative;
+  isolation: isolate;
+  padding-inline: clamp(18px, 3vw, 42px);
+  border: 1px solid #633b2c;
+  background: #1a130f;
+  box-shadow: 0 24px 70px #0805047a;
+}
+.hero > .wrap::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(0deg, #17110e 8%, #19120eee 20%, #1c120d68 51%, transparent 76%),
+    radial-gradient(ellipse 52% 55% at 73% 10%, #ffb355 0%, #fb7b23ac 33%, transparent 77%),
+    radial-gradient(ellipse 53% 63% at 31% 1%, #ff4a14 9%, #d438148e 51%, transparent 84%),
+    conic-gradient(from 224deg at 22% -38%, #5b260d 0 5deg, #b95d20 5deg 18deg, transparent 18deg 360deg),
+    #211610;
+}
+.top { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-block: 15px; border-bottom: 1px solid #ffdbc740; }
+.brand { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; color: inherit; text-decoration: none; font-weight: 780; }
+.brand-mark { display: block; width: 43px; height: auto; flex: none; }
+.brand-base { fill: #fff1e5; }
+.brand-accent { fill: #ffad69; }
+nav { display: flex; flex-wrap: wrap; gap: 7px 21px; }
+nav a { color: var(--ink); text-decoration: none; font: 700 .71rem/1.4 var(--mono); letter-spacing: .045em; text-transform: uppercase; }
+nav a:hover, .brand:hover, .hero-link:hover { text-decoration: underline; }
+.intro { text-align: center; padding: clamp(55px, 8vw, 106px) 0 clamp(35px, 7vw, 73px); }
+.eyebrow, .tag, .signal, .method, .status, .count-label, .route-label, .hero-link, .hero-inventory span { font: 700 .71rem/1.4 var(--mono); letter-spacing: .075em; text-transform: uppercase; }
+.eyebrow { color: #ffddc3; margin: 0 0 13px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font: 900 clamp(2.5rem, 8.7vw, 7.7rem)/.87 var(--display); letter-spacing: -.075em; text-transform: uppercase; text-shadow: 0 8px 40px #52210058; }
+h1 span { display: block; margin-top: .13em; color: #ffd2ad; text-shadow: 0 0 .24em #ffbe7b9c, 0 0 .55em #fb823e98; }
+.lead { color: #fff0e3; max-width: 54ch; margin: 25px auto 0; font-size: clamp(.92rem, 1.5vw, 1.04rem); }
+.hero-link { display: flex; justify-content: center; align-items: center; gap: 9px; min-height: 47px; border-top: 1px solid #ffdbc75e; color: var(--ink); text-decoration: none; }
+.hero-link span { font-size: 1rem; color: var(--accent); }
+.hero-inventory { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; padding-block: 10px 24px; }
+.hero-inventory div { display: grid; gap: 2px; min-width: 0; border-top: 1px solid #764f3e; background: #2a1c17; padding: 10px 12px; }
+.hero-inventory .inventory-title { background: #edd2bd; color: #2b190f; }
+.hero-inventory div:nth-child(3) { background: var(--orange); color: var(--orange-ink); }
+.hero-inventory span { font-size: .64rem; }
+.hero-inventory b { font-size: 1.18rem; line-height: 1.2; }
+.hero-inventory small { opacity: .8; }
+main { padding-block: 51px 70px; }
+section + section { margin-top: 56px; }
+section { scroll-margin-top: 22px; }
+.heading { display: flex; justify-content: space-between; align-items: end; gap: 8px 24px; flex-wrap: wrap; margin-bottom: 15px; }
+h2 { font: 850 clamp(1.7rem, 4vw, 3.05rem)/1.01 var(--display); letter-spacing: -.055em; text-transform: uppercase; }
+h3 { font-size: 1.06rem; line-height: 1.35; }
+.heading p, .subtle { color: var(--muted); }
+.board, .card, .table-frame, .sequence { background: var(--surface); border: 1px solid var(--line); }
+.board { overflow: clip; }
+.topology { display: grid; grid-template-columns: 1.1fr 78px 1fr 78px 1fr; align-items: center; padding: 22px; gap: 6px; background: radial-gradient(#a06a4b64 1px, transparent 1px) 0 0/19px 19px, radial-gradient(ellipse at 52% 45%, #733b234d, transparent 74%); }
+.clients { display: grid; gap: 9px; }
+.node { display: grid; text-align: left; width: 100%; padding: 13px 15px; border: 1px solid #6a4535; background: #261b16; transition: background-color 155ms ease-out, border-color 155ms ease-out; }
+.node span:last-child { color: var(--muted); font-size: .83rem; }
+.node b { font-size: 1.01rem; }
+.node .tag { color: var(--accent); margin-bottom: 2px; }
+.node[aria-pressed='true'] { background: var(--orange); border-color: #ff9866; color: var(--orange-ink); }
+.node[aria-pressed='true'] span { color: var(--orange-ink); }
+@media (hover: hover) { .node:hover, .step:hover { border-color: var(--accent); } }
+.wire { display: grid; text-align: center; align-content: center; width: 100%; min-width: 0; }
+.signal { color: var(--accent); font-size: .62rem; background: #281a15; }
+.wire::after { content: '⟷'; color: var(--accent); font-size: 2.2rem; line-height: 1; }
+.node-detail { min-height: 132px; display: grid; align-content: start; gap: 5px; background: var(--panel); padding: 16px 22px 18px; border-top: 1px solid var(--line); }
+.node-detail p { max-width: 95ch; }
+.node-detail code { color: var(--accent); font-size: .83rem; }
+code { font-family: var(--mono); font-size: .88em; overflow-wrap: anywhere; }
+.sequence { display: grid; grid-template-columns: 230px minmax(0, 1fr); overflow: clip; }
+.steps { padding: 13px; display: grid; gap: 5px; align-content: start; background: #241813; border-right: 1px solid var(--line); }
+.step { min-height: 42px; padding: 6px 9px; display: flex; align-items: center; gap: 10px; text-align: left; background: transparent; border: 1px solid transparent; font-size: .9rem; }
+.step span { color: var(--accent); font: 700 .79rem var(--mono); }
+.step[aria-pressed='true'] { background: var(--orange); border-color: #ff9866; color: var(--orange-ink); font-weight: 750; }
+.step[aria-pressed='true'] span { color: var(--orange-ink); }
+.trace { padding: 20px 24px; }
+.trace-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
+.trace-head h3 { font-size: 1.28rem; }
+.status { background: #4a2a19; color: #ffc698; padding: 5px 8px; }
+.status.denied { background: #52221a; color: var(--denied); }
+.trace-flow { list-style: none; padding: 0; margin: 15px 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.trace-flow li { min-width: 0; position: relative; padding: 9px 10px; border: 1px solid var(--line); font-size: .83rem; }
+.trace-flow li:not(:last-child)::after { content: '→'; position: absolute; left: calc(100% + 2px); top: 50%; transform: translateY(-50%); color: var(--accent); }
+.route-label { display: block; color: var(--accent); margin-bottom: 3px; }
+.trace-flow code, .trace-flow .route-text { overflow-wrap: anywhere; }
+.counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.counts div { border-top: 1px solid #805343; padding: 7px 10px; background: #342118; }
+.counts dd { margin: 1px 0 0; font: 750 1.45rem/1.15 var(--mono); font-variant-numeric: tabular-nums; }
+.count-label { color: var(--muted); }
+.trace-note { margin-top: 11px; color: var(--muted); font-size: .88rem; }
+.cards, .deploy { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+.card { padding: 16px 17px; min-width: 0; }
+.card p { font-size: .92rem; color: var(--muted); margin-top: 4px; }
+.card .tag { color: var(--accent); display: block; margin-bottom: 5px; }
+.cards .card:nth-child(2) { border-color: #c7744c; background: linear-gradient(148deg, #873011, #492215 70%); }
+.cards .card:nth-child(2) p { color: #ffe2cc; }
+.cards .card:nth-child(2) .tag { color: #ffdbc0; }
+.transaction { display: grid; margin: 12px 0 0; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; padding: 12px; border: 1px solid #88513a; background: #372016; }
+.transaction div { padding: 5px 8px; }
+.transaction b, .transaction span { display: block; }
+.transaction span { font-size: .84rem; color: var(--muted); }
+.table-frame { overflow-x: auto; }
+table { width: 100%; text-align: left; border-collapse: collapse; }
+th, td { padding: 9px 13px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { background: #332017; color: #ffdeca; font-size: .84rem; }
+td { font-size: .9rem; }
+tr:last-child td { border-bottom: 0; }
+.method { color: var(--accent); white-space: nowrap; }
+.deploy .card > code { display: block; background: #39241a; color: #ffd3b3; padding: 7px 8px; margin: 8px 0; font-size: .79rem; }
+.refs td:first-child { width: 18%; }
+footer { padding: 20px 0 25px; border-top: 1px solid var(--line); color: var(--muted); }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; font-size: .86rem; }
+@media (max-width: 850px) {
+  .wrap { width: calc(100% - 44px); }
+  .hero { padding-top: 20px; }
+  .topology { grid-template-columns: 1.1fr 58px 1fr 58px 1fr; padding: 13px; }
+  .signal { font-size: .56rem; }
+  .node { padding: 9px; }
+  .sequence { grid-template-columns: 166px minmax(0, 1fr); }
+  .trace { padding: 14px; }
+}
+@media (max-width: 620px) {
+  .wrap { width: calc(100% - 26px); }
+  .hero { padding-top: 13px; }
+  .hero > .wrap { padding-inline: 12px; }
+  .top { align-items: start; flex-direction: column; gap: 9px; }
+  .brand-mark { width: 34px; }
+  nav { gap: 7px 15px; }
+  .intro { padding-block: 41px 30px; }
+  h1 { font-size: clamp(2.12rem, 8.7vw, 3.4rem); }
+  .lead { margin-top: 17px; }
+  .hero-inventory { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  main { padding-block: 28px 42px; }
+  section + section { margin-top: 36px; }
+  .topology { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+  .clients { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wire { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .wire::after { content: '↕'; font-size: 1.45rem; }
+  .node-detail { min-height: auto; padding: 12px 14px; }
+  .sequence { grid-template-columns: 1fr; }
+  .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); border-right: 0; border-bottom: 1px solid var(--line); gap: 3px; }
+  .step { font-size: .83rem; }
+  .trace-flow { grid-template-columns: 1fr; }
+  .trace-flow li:not(:last-child)::after { content: '↓'; top: calc(100% - 2px); left: 15px; transform: none; line-height: 1.2; }
+  .cards, .deploy { grid-template-columns: 1fr; }
+  .transaction { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  th, td { padding: 7px; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+@media print {
+  :root { color-scheme: light; --ink: #24150e; --muted: #4b3b33; --accent: #873918; --line: #bc9c89; --surface: white; --panel: #faf3ed; }
+  body, .hero > .wrap, .topology, .node, .counts div, .transaction, th, .trace .status, .cards .card:nth-child(2), .deploy .card > code { background: white; color: var(--ink); }
+  .cards .card:nth-child(2) p, .cards .card:nth-child(2) .tag, .lead, .signal, .eyebrow { color: var(--muted); }
+  .signal { background: none; }
+  .wrap { width: 100%; }
+  .hero { padding: 0; }
+  .hero > .wrap { box-shadow: none; }
+  .hero > .wrap::before, .top, .hero-inventory, .hero-link, .steps { display: none; }
+  h1, h1 span { color: var(--ink); font-size: 35pt; text-shadow: none; }
+  .intro, .sequence { display: block; }
+  main, .intro { padding-block: 12px; }
+  section + section { margin-top: 25px; }
+  .board, .card, .transaction, .trace, tr { break-inside: avoid; }
+}
+</style>
+</head>
+<body id="top">
+<header class="hero">
+  <div class="wrap">
+    <div class="top">
+      <a class="brand" href="#top"><svg class="brand-mark" viewBox="175 72 472 377" aria-hidden="true" focusable="false">
+  <g class="brand-base">
+    <path d="M237 155 L263 115 H334 L292 421 H258 L294 155 Z M185 220 L209 177 H277 L243 421 H209 L236 220 Z"/>
+    <path d="M326 177 A176 176 0 0 1 535 87 L499 182 A79 79 0 0 0 404 220 Z"/>
+    <path d="M398 239 A78 78 0 0 0 528 302 L573 314 A126 126 0 0 1 391 350 A126 126 0 0 1 374 226 Z"/>
+    <path d="M417 371 Q434 380 451 381 L449 428 Q419 425 393 410 Z"/>
+  </g>
+  <g class="brand-accent">
+    <path d="M557 106 A176 176 0 0 1 636 190 L520 241 L504 225 Z"/>
+    <path d="M347 209 L374 226 A126 126 0 0 0 400 353 L380 383 A176 176 0 0 1 347 209 Z"/>
+    <path d="M583 317 L637 331 A176 176 0 0 1 460 439 L462 381 A126 126 0 0 0 583 317 Z"/>
+  </g>
+</svg>УмныйСклад</a>
+      <nav aria-label="Разделы архитектуры">
+        <a href="#system">Система</a><a href="#flow">Сценарий</a><a href="#storage">Данные</a><a href="#api">API</a><a href="#deploy">Запуск</a><a href="#source">Код</a>
+      </nav>
+    </div>
+    <div class="intro">
+      <div>
+        <p class="eyebrow">Архитектура проекта</p>
+        <h1>Один склад<span>Одна база</span></h1>
+        <p class="lead">Оператор выдаёт задания на Windows. Кладовщик сканирует товар на Android. 1С проверяет операцию и обновляет учёт, а оба приложения читают результат.</p>
+      </div>
+
+    </div>
+    <a class="hero-link" href="#flow">Проследить путь задания <span aria-hidden="true">↘</span></a>
+    <div class="hero-inventory" aria-label="Контрольные остатки при размещении, перемещении и отборе">
+      <div class="inventory-title"><b>Две ячейки</b><span>A-1-1 / A-1-2</span></div>
+      <div><span>Размещение</span><b>10 <small>/</small> 0</b></div>
+      <div><span>Перемещение</span><b>6 <small>/</small> 4</b></div>
+      <div><span>Отбор</span><b>6 <small>/</small> 1</b></div>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <section id="system" aria-labelledby="system-heading">
+    <div class="heading"><h2 id="system-heading">Как связаны части системы</h2><p>Выберите блок, чтобы раскрыть его роль.</p></div>
+    <div class="board">
+      <div class="topology" role="group" aria-label="Два Flutter-клиента обращаются к HTTP-сервису 1С, который читает и записывает данные склада">
+        <div class="clients">
+          <button type="button" class="node" data-node="windows" aria-pressed="false" aria-controls="node-detail"><span class="tag">Windows</span><b>Оператор</b><span>Карта, задания, журнал</span></button>
+          <button type="button" class="node" data-node="android" aria-pressed="false" aria-controls="node-detail"><span class="tag">Android</span><b>Кладовщик</b><span>Сканирование, голос, маршрут</span></button>
+        </div>
+        <div class="wire"><span class="signal">HTTP/JSON</span></div>
+        <button type="button" class="node" data-node="service" aria-pressed="true" aria-controls="node-detail"><span class="tag">/hs/wms</span><b>HTTP-сервис 1С</b><span>Роли, проверки, транзакции</span></button>
+        <div class="wire"><span class="signal">Чтение · запись</span></div>
+        <button type="button" class="node" data-node="data" aria-pressed="false" aria-controls="node-detail"><span class="tag">Инфобаза</span><b>Учёт склада</b><span>Товары, адреса, движения</span></button>
+      </div>
+      <div class="node-detail" id="node-detail" aria-live="polite">
+        <h3 id="node-title">HTTP-сервис Warehouse</h3>
+        <p id="node-copy">Принимает запросы обоих клиентов, проверяет роль, разбирает JSON и вызывает прикладные операции. Складские правила работают в 1С.</p>
+        <code id="node-file">onec/warehouse-wms/src/HTTPServices/Warehouse/Module.bsl</code>
+      </div>
+    </div>
+  </section>
+
+  <section id="flow" aria-labelledby="flow-heading">
+    <div class="heading"><h2 id="flow-heading">Путь задания и товара</h2><p>Выберите шаг. Счётчики относятся к контрольному товару.</p></div>
+    <div class="sequence">
+      <div class="steps" role="group" aria-label="Шаги контрольного сценария">
+        <button class="step" type="button" data-step="0" aria-pressed="true" aria-controls="trace"><span>01</span>Выдать задание</button>
+        <button class="step" type="button" data-step="1" aria-pressed="false" aria-controls="trace"><span>02</span>Принять в работу</button>
+        <button class="step" type="button" data-step="2" aria-pressed="false" aria-controls="trace"><span>03</span>Разместить 10</button>
+        <button class="step" type="button" data-step="3" aria-pressed="false" aria-controls="trace"><span>04</span>Переместить 4</button>
+        <button class="step" type="button" data-step="4" aria-pressed="false" aria-controls="trace"><span>05</span>Чужой штрихкод</button>
+        <button class="step" type="button" data-step="5" aria-pressed="false" aria-controls="trace"><span>06</span>Отобрать 3</button>
+        <button class="step" type="button" data-step="6" aria-pressed="false" aria-controls="trace"><span>07</span>Спросить остаток</button>
+        <button class="step" type="button" data-step="7" aria-pressed="false" aria-controls="trace"><span>08</span>Проверить нехватку</button>
+        <button class="step" type="button" data-step="8" aria-pressed="false" aria-controls="trace"><span>09</span>Повторить запрос</button>
+      </div>
+      <div class="trace" id="trace" aria-live="polite" aria-atomic="true">
+        <div class="trace-head"><h3 id="trace-title">Оператор выдаёт размещение</h3><span class="status" id="trace-status">201 · OPEN</span></div>
+        <p id="trace-copy">Оператор выбирает товар, план 10 штук и ячейку A-1-1. 1С создаёт задание со статусом OPEN и возвращает его ID.</p>
+        <ol class="trace-flow">
+          <li><span class="route-label">Источник</span><span id="trace-actor" class="route-text">Windows · оператор</span></li>
+          <li><span class="route-label">Запрос</span><code id="trace-route">POST /tasks</code></li>
+          <li><span class="route-label">Результат 1С</span><span id="trace-effect" class="route-text">Документ задания с планом.</span></li>
+        </ol>
+        <dl class="counts"><div><dt class="count-label">A-1-1</dt><dd id="stock-a">0</dd></div><div><dt class="count-label">A-1-2</dt><dd id="stock-b">0</dd></div><div><dt class="count-label">В журнале</dt><dd id="event-count">0</dd></div></dl>
+        <p class="trace-note" id="trace-note">Создание сохраняет план. Остатки изменятся после подтверждения факта.</p>
+      </div>
+    </div>
+    <noscript><p>Контрольные остатки по шагам «разместить, переместить, отобрать» составляют 10/0 → 6/4 → 6/1. Ошибка и повтор оставляют прежние остатки.</p></noscript>
+  </section>
+
+  <section id="storage" aria-labelledby="storage-heading">
+    <div class="heading"><h2 id="storage-heading">Что хранится в 1С</h2><p>От справочников до проведённого движения.</p></div>
+    <div class="cards">
+      <article class="card"><span class="tag">Справочники</span><h3>Товар и место</h3><p>Склады, зоны и ячейки задают структуру адресов. Номенклатура хранит товар и его штрихкод. Схема 2D/3D строится по координатам ячеек из API.</p></article>
+      <article class="card"><span class="tag">Документ</span><h3>Задание на склад</h3><p>Хранит вид операции, товар, адреса, план, факт и исполнителя. Проведённые задания формируют журнал операций.</p></article>
+      <article class="card"><span class="tag">Регистры</span><h3>Остатки и повторы</h3><p><code>ОстаткиНаСкладе</code> хранит движения по товару и ячейке. Регистр подтверждений хранит результат повторяемого запроса.</p></article>
+    </div>
+    <div class="transaction" aria-label="Подтверждение в транзакции 1С">
+      <div><b>Блокировка</b><span>Ключ, задание и затронутые остатки.</span></div>
+      <div><b>Проверка</b><span>Исполнитель, статус, адреса, код, факт и текущий остаток.</span></div>
+      <div><b>Проведение</b><span>Приход, расход или оба движения при перемещении.</span></div>
+      <div><b>Фиксация</b><span>Задание DONE и результат по ключу в той же транзакции.</span></div>
+    </div>
+  </section>
+
+  <section id="api" aria-labelledby="api-heading">
+    <div class="heading"><h2 id="api-heading">Маршруты HTTP API</h2><p>Пути относительно <code>/hs/wms</code> · JSON UTF-8 · Basic Auth по HTTPS</p></div>
+    <div class="table-frame">
+      <table aria-label="Маршруты HTTP API">
+        <thead><tr><th scope="col">Кто вызывает</th><th scope="col">Метод и маршрут</th><th scope="col">Что возвращает или меняет</th></tr></thead>
+        <tbody>
+          <tr><td>Обе роли</td><td><span class="method">GET</span> <code>/products?query=…</code> · <code>/products?barcode=…</code></td><td>Каталог и поиск товара по этикетке.</td></tr>
+          <tr><td>Обе роли</td><td><span class="method">GET</span> <code>/cells</code> · <code>/cells/{address}</code> · <code>/stock?productId=…</code></td><td>Схема, содержимое ячейки и остаток товара по адресам.</td></tr>
+          <tr><td>Обе роли</td><td><span class="method">GET</span> <code>/tasks</code> · <code>/operations</code></td><td>Задания и журнал. Кладовщик видит свои операции, а в заданиях также доступные свободные.</td></tr>
+          <tr><td>Оператор</td><td><span class="method">POST</span> <code>/tasks</code></td><td>Создаёт план размещения, перемещения или отбора.</td></tr>
+          <tr><td>Кладовщик</td><td><span class="method">POST</span> <code>/tasks/{id}/start</code> · <code>/tasks/{id}/scan</code></td><td>Назначает исполнителя или проверяет товар при отборе.</td></tr>
+          <tr><td>Кладовщик</td><td><span class="method">POST</span> <code>/tasks/{id}/confirm</code></td><td>Проводит факт. Требует <code>Idempotency-Key</code> и код товара для отбора.</td></tr>
+          <tr><td>Администратор склада</td><td><span class="method">POST</span> <code>/admin/seed</code> · <code>/admin/barcodes</code></td><td>Загружает чистую демобазу и сверяет штрихкоды по артикулам.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="trace-note">При потере ответа на подтверждение отправьте прежнее тело с прежним ключом. Для создания задания сначала проверьте список — повторный <code>POST /tasks</code> может открыть ещё одно задание. <a href="contracts/README.md">Контракт и примеры ошибок</a></p>
+  </section>
+
+  <section id="deploy" aria-labelledby="deploy-heading">
+    <div class="heading"><h2 id="deploy-heading">Как клиенты находят сервер</h2><p>Полный URL публикации вводится при входе.</p></div>
+    <div class="deploy">
+      <article class="card"><span class="tag">На компьютере</span><h3>Файловая база + IIS</h3><code>http://127.0.0.1:8080/demo/hs/wms</code><p>Windows обращается к IIS. Для Android по USB тот же порт доступен через <code>adb reverse</code>.</p></article>
+      <article class="card"><span class="tag">Из другой сети</span><h3>Ноутбук + HTTPS-туннель</h3><code>https://example.ngrok.app/demo/hs/wms</code><p>ngrok передаёт запросы в локальный IIS. На клиентской публикации административные маршруты закрыты.</p></article>
+      <article class="card"><span class="tag">На хостинге</span><h3>Опубликованная 1С</h3><code>https://wms.example.test/demo/hs/wms</code><p>Оба устройства используют один HTTPS-адрес. Учётные записи и маршруты остаются такими же.</p></article>
+    </div>
+    <p class="trace-note"><a href="README.md#сначала-запустите-сервер-1с">Запуск 1С, IIS, ngrok и подключение клиентов</a></p>
+  </section>
+
+  <section id="source" aria-labelledby="source-heading">
+    <div class="heading"><h2 id="source-heading">Где лежит код</h2><p>Пути клиентов указаны для ветки <code>main</code>.</p></div>
+    <div class="table-frame">
+      <table class="refs" aria-label="Карта репозитория">
+        <thead><tr><th scope="col">Каталог</th><th scope="col">Точки входа и ответственность</th></tr></thead>
+        <tbody>
+          <tr><td><code>desktop/</code></td><td><code>lib/main.dart</code>, <code>lib/warehouse_api.dart</code>, <code>lib/warehouse_prototype.dart</code> и <code>assets/prototype/</code>. Flutter и Windows WebView2, карта, формы заданий, аналитика. Подбор размещения работает на клиенте.</td></tr>
+          <tr><td><code>mobile/</code></td><td><code>lib/main.dart</code>, <code>lib/warehouse_api.dart</code>, <code>lib/task_page.dart</code>, <code>lib/voice_panel.dart</code>, <code>lib/picking_route.dart</code>. Flutter, камера, распознавание речи, синтез и клиентское построение маршрута.</td></tr>
+          <tr><td><code>onec/</code></td><td><code>warehouse-wms/src/HTTPServices/Warehouse</code> принимает HTTP. <code>CommonModules/СкладAPIПолныеПрава</code> выполняет операции. Проведение документа формирует движения регистра.</td></tr>
+          <tr><td><a href="contracts/README.md"><code>contracts/</code></a></td><td>Общий договор между клиентами и 1С: маршруты, параметры, роли и форматы ошибок.</td></tr>
+          <tr><td><a href="demo/README.md"><code>demo/</code></a></td><td>Набор данных, этикетки и <code>check_api.py</code>. Прогон проверяет API на отдельной чистой базе. Сканирование, голос и карту проверяют на устройствах.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap"><span>УмныйСклад · архитектура и сценарий защиты</span><a href="#top">К началу ↑</a></div></footer>
+<script>
+'use strict';
+const components = {
+  windows: {
+    title: 'Windows · рабочее место оператора',
+    copy: 'Flutter запускает интерфейс Windows через WebView2. Оператор ищет товар, открывает ячейки на карте, создаёт задания и просматривает журнал. HTTP-клиент отправляет запросы в 1С и читает её ответы.',
+    file: 'desktop/lib/warehouse_api.dart · desktop/lib/warehouse_prototype.dart · desktop/assets/prototype/'
+  },
+  android: {
+    title: 'Android · рабочее место кладовщика',
+    copy: 'Flutter показывает задания, принимает сканы камеры и управляет подтверждением. Голосовой запрос разбирает адрес, запрашивает содержимое ячейки в 1С и передаёт ответ синтезатору речи. Маршрут строится на телефоне по схеме и адресам заданий.',
+    file: 'mobile/lib/task_page.dart · mobile/lib/warehouse_scanner.dart · mobile/lib/voice_panel.dart'
+  },
+  service: {
+    title: 'HTTP-сервис Warehouse',
+    copy: 'Принимает запросы обоих клиентов, проверяет роль, разбирает JSON и вызывает прикладные операции. Складские правила работают в 1С.',
+    file: 'onec/warehouse-wms/src/HTTPServices/Warehouse/Module.bsl'
+  },
+  data: {
+    title: 'Инфобаза 1С · источник остатков',
+    copy: 'Справочники описывают товары и адреса. Документ хранит план и факт. Регистр накопления хранит движения. Журнал строится из проведённых заданий, а повтор подтверждения проверяется по отдельному регистру.',
+    file: 'onec/warehouse-wms/src/{Catalogs,Documents,AccumulationRegisters,InformationRegisters}/'
+  }
+};
+const scenario = [
+  { title: 'Оператор выдаёт размещение', status: '201 · OPEN', actor: 'Windows · оператор', route: 'POST /tasks', effect: 'Документ задания с планом.', stock: [0, 0, 0], copy: 'Оператор выбирает товар, план 10 штук и ячейку A-1-1. 1С создаёт задание со статусом OPEN и возвращает его ID.', note: 'Создание сохраняет план. Остатки изменятся после подтверждения факта.' },
+  { title: 'Кладовщик принимает задание', status: '200 · OPEN', actor: 'Android · кладовщик', route: 'GET /tasks?status=OPEN → POST /tasks/{id}/start', effect: 'Назначены исполнитель и время начала.', stock: [0, 0, 0], copy: 'Телефон получает список открытых заданий. Кладовщик выбирает свободное задание, и 1С закрепляет его за этим исполнителем.', note: 'При одновременном захвате задание получает один кладовщик.' },
+  { title: 'Размещение подтверждено', status: '200 · DONE', actor: 'Android · кладовщик', route: 'POST /tasks/{id}/confirm', effect: 'Приход 10 штук в A-1-1.', stock: [10, 0, 1], copy: 'Кладовщик сканирует 10 единиц товара и QR назначения. Android отправляет фактическое количество и ключ подтверждения.', note: 'После ответа карта Windows показывает новый остаток при обновлении данных из 1С.' },
+  { title: 'Четыре единицы сменили адрес', status: '200 · DONE', actor: 'Windows → Android', route: 'POST /tasks → POST /tasks/{id}/confirm', effect: 'Расход 4 из A-1-1 и приход 4 в A-1-2.', stock: [6, 4, 2], copy: 'Оператор создаёт перемещение. Кладовщик подтверждает источник, товар и назначение. 1С записывает расход и приход в одной транзакции.', note: 'Сумма по этим ячейкам осталась 10. У перемещения одна строка журнала.' },
+  { title: 'Чужой товар отклонён', status: '409 · WRONG_PRODUCT', denied: true, actor: 'Android · камера', route: 'POST /tasks/{id}/scan', effect: 'Возвращён отказ сверки.', stock: [6, 4, 2], copy: 'В задании на отбор из A-1-2 кладовщик сканирует этикетку другого известного товара. 1С сопоставляет код с карточкой товара и возвращает ошибку.', note: 'На этом шаге складских движений нет.' },
+  { title: 'Три единицы отобраны', status: '200 · DONE', actor: 'Android · кладовщик', route: 'POST /tasks/{id}/scan → POST /tasks/{id}/confirm', effect: 'Расход 3 штук из A-1-2.', stock: [6, 1, 3], copy: 'Кладовщик сканирует правильный товар. При подтверждении 1С повторно проверяет код и текущий остаток и проводит отбор.', note: 'Оператор видит 6/1 на карте после чтения остатков и третью операцию в журнале.' },
+  { title: 'Телефон озвучивает остаток', status: '200 · Чтение', actor: 'Android · голосовой запрос', route: 'GET /cells/A-1-1', effect: 'Состав ячейки и количество.', stock: [6, 1, 3], copy: 'Команда «Остатки в ячейке А-1-1» превращается в запрос по адресу A-1-1. Телефон озвучивает 6 штук контрольного товара.', note: 'Карта оператора и голосовой ответ читают один серверный остаток.' },
+  { title: 'Одной единицы на две не хватит', status: '409 · INSUFFICIENT_STOCK', denied: true, actor: 'Android · кладовщик', route: 'POST /tasks/{id}/confirm', effect: 'Операция отклонена по остатку.', stock: [6, 1, 3], copy: 'Следующее задание просит отобрать 2 штуки из A-1-2, где осталась одна. Сервер сверяет доступное количество до проведения.', note: 'Остатки и журнал остаются прежними.' },
+  { title: 'Повтор возвращает прежний результат', status: '200 · DONE', actor: 'Android · повтор отправки', route: 'POST /tasks/{id}/confirm + Idempotency-Key', effect: 'Возвращён сохранённый ответ.', stock: [6, 1, 3], copy: 'Если ответ потерялся, кладовщик повторяет подтверждение с тем же ключом и телом. 1С возвращает исходный результат, движение остаётся одно.', note: 'Другие данные с тем же ключом дают KEY_REUSED. Новый ключ для проведённого задания даёт TASK_ALREADY_COMPLETED.' }
+];
+const setText = (id, value) => { document.getElementById(id).textContent = value; };
+const nodeButtons = [...document.querySelectorAll('[data-node]')];
+for (const button of nodeButtons) {
+  button.addEventListener('click', () => {
+    const component = components[button.dataset.node];
+    for (const candidate of nodeButtons) candidate.setAttribute('aria-pressed', String(candidate === button));
+    setText('node-title', component.title);
+    setText('node-copy', component.copy);
+    setText('node-file', component.file);
+  });
+}
+const stepButtons = [...document.querySelectorAll('[data-step]')];
+for (const button of stepButtons) {
+  button.addEventListener('click', () => {
+    const step = scenario[Number(button.dataset.step)];
+    for (const candidate of stepButtons) candidate.setAttribute('aria-pressed', String(candidate === button));
+    for (const field of ['title', 'status', 'copy', 'actor', 'route', 'effect', 'note']) setText(`trace-${field}`, step[field]);
+    document.getElementById('trace-status').classList.toggle('denied', step.denied === true);
+    setText('stock-a', step.stock[0]);
+    setText('stock-b', step.stock[1]);
+    setText('event-count', step.stock[2]);
+  });
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+name: sklad_mobile
+description: Android client for the Smart Warehouse WMS.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.7
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_tts: ^4.2.5
+  http: ^1.6.0
+  mobile_scanner: ^7.5.0
+  speech_to_text: ^7.5.0
+  uuid: ^4.6.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,33 @@
+name: smart_warehouse_desktop
+description: Приложение оператора адресного склада.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.8.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.6.0
+  speech_to_text: ^7.4.0
+  webview_flutter: ^4.13.1
+  webview_windows: 0.4.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/prototype/index.html
+    - assets/prototype/dashboard.js
+    - assets/prototype/analytics.js
+    - assets/prototype/live.js
+    - assets/prototype/choices.js
+    - assets/prototype/rack_scene.js
+    - packages/ui_kit/warehouse.css
+    - assets/fonts/Inter.ttf
+    - assets/fonts/OFL.txt
