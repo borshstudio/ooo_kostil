@@ -102,4 +102,13 @@
       <handler>BarcodesPOST</handler>
     </methods>
   </urlTemplates>
+  <urlTemplates uuid="8f4bdd4c-fb23-40a5-bc51-c3282d2e7850">
+    <name>Release</name>
+    <template>/tasks/{id}/release</template>
+    <methods uuid="aad7cbbf-0205-46a2-a128-e4c68cfa825e">
+      <name>POST</name>
+      <httpMethod>POST</httpMethod>
+      <handler>ReleasePOST</handler>
+    </methods>
+  </urlTemplates>
 </mdclass:HTTPService>

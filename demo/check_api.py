@@ -59,7 +59,7 @@ class Api:
                 return response.status
             check(
                 response.headers.get_content_type() == "application/json",
-                f"{path}: ожидался application/json",
+                f"{path}: ожидался application/json, получено {response.headers.get_content_type()}: {content[:240]!r}",
             )
         result = json.loads(content)
         if error:
@@ -141,6 +141,43 @@ def check_concurrent_start(api, assignment):
     return owner, other, started
 
 
+def check_release(api, create, second_address):
+    before = snapshot(api, create["to"], second_address, create["productId"])
+    for value in (None, 1, "true"):
+        api.call("OPERATOR", "/tasks", body=dict(create, urgent=value), status=400, error="INVALID_FIELD")
+    normal = api.call("OPERATOR", "/tasks", body=dict(create, urgent=False), status=201)
+    check(normal["urgent"] is False, "Явное false не сохранилось")
+    task_row = api.call("OPERATOR", "/tasks", body=dict(create, urgent=True), status=201)
+    check(task_row["urgent"] is True and task_row["assignmentId"] is None, "Срочное задание создано неверно")
+    path = f"/tasks/{task_row['id']}"
+    started = api.call("WORKER", path + "/start", body={})
+    token = {"assignmentId": started["assignmentId"]}
+    check(started["urgent"] is True and started["assignmentId"], "При старте потеряна срочность или назначение")
+    api.call("ADMIN", path + "/release", body=token, status=403, error="FORBIDDEN")
+    api.call(None, path + "/release", body=token, status=(401, 403))
+    api.call("OPERATOR", path + "/release", body={}, status=400, error="INVALID_FIELD")
+    if "WORKER2" in api.auth:
+        api.call("WORKER2", path + "/release", body=token, status=404, error="TASK_NOT_FOUND")
+    released = api.call("OPERATOR", path + "/release", body=token)
+    check(released == task_row, "Снятие исполнителя изменило план задания")
+    check(released in api.call("WORKER", "/tasks?status=OPEN"), "Освобождённое задание не видно кладовщику")
+    check(all(row["id"] != released["id"] for row in api.call("WORKER", "/tasks?mine=true")),
+          "Освобождённое задание осталось в личном списке")
+    api.call("WORKER", path + "/scan", body={"code": "old"}, status=409, error="TASK_START_REQUIRED")
+    confirm(api, released, 1, status=409, error="TASK_START_REQUIRED")
+
+    role = "WORKER2" if "WORKER2" in api.auth else "WORKER"
+    restarted = api.call(role, path + "/start", body={})
+    check(restarted["assignmentId"] != started["assignmentId"], "Повторный захват сохранил старое назначение")
+    api.call("OPERATOR", path + "/release", body=token, status=409, error="ASSIGNMENT_CHANGED")
+    check(restarted in api.call(role, "/tasks?mine=true"), "Запоздавший запрос снял новое назначение")
+    released = api.call(role, path + "/release", body={"assignmentId": restarted["assignmentId"]})
+    check(released == task_row, "Отказ кладовщика изменил план задания")
+    check(snapshot(api, create["to"], second_address, create["productId"]) == before,
+          "Снятие исполнителя изменило остатки или журнал")
+    print("Проверены срочность, снятие исполнителя, отказ кладовщика и устаревшие запросы")
+
+
 def warehouse_checks(api, fixture):
     api.call(None, "/cells", status=(401, 403))
     api.call("WORKER", "/admin/seed", body=fixture, status=403, error="FORBIDDEN")
@@ -179,6 +216,7 @@ def warehouse_checks(api, fixture):
     product, code = catalog[item["name"]], item["code"]
     wrong_code = by_sku[scenario["otherProductSku"]]["code"]
     create = {"type": "PUTAWAY", "productId": product, "plannedQty": 10, "from": None, "to": first}
+    check_release(api, create, second)
 
     api.call("WORKER", "/tasks", body=create, status=403, error="FORBIDDEN")
     api.call("OPERATOR", "/tasks", raw=b"{", status=400, error="INVALID_JSON")
@@ -190,6 +228,7 @@ def warehouse_checks(api, fixture):
     check(employee(placement) == (None, None, None), "У нового задания появился исполнитель")
     check(placement["startedAt"] is None, "У нового задания появилось время начала")
     check(any(row["id"] == placement["id"] for row in api.call("WORKER", "/tasks?status=OPEN")), "Открытое задание отсутствует в списке")
+    check(placement["urgent"] is False, "При пропуске urgent по умолчанию ожидается false")
     placement_path = f"/tasks/{placement['id']}/confirm"
     placement_scan = f"/tasks/{placement['id']}/scan"
     api.call("WORKER", placement_scan, body={"code": wrong_code}, status=409, error="WRONG_PRODUCT")

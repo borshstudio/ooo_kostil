@@ -27,6 +27,7 @@ curl.exe --user operator "https://wms.example.test/demo/hs/wms/cells/A-1-1"
 | `GET /tasks?status=OPEN` | Оператор и кладовщик | 200, задания |
 | `POST /tasks` | Оператор | 201, открытое задание |
 | `POST /tasks/{id}/start` | Кладовщик | 200, задание с исполнителем |
+| `POST /tasks/{id}/release` | Оператор или кладовщик-исполнитель | 200, освобождённое задание |
 | `POST /tasks/{id}/scan` | Кладовщик | 200, совпавший товар |
 | `POST /tasks/{id}/confirm` | Кладовщик | 200, выполненное задание |
 | `GET /operations` | Оператор и кладовщик | 200, журнал выполненных операций |
@@ -101,6 +102,8 @@ curl.exe --user operator "https://wms.example.test/demo/hs/wms/cells/A-1-1"
     "productId": "ce461b61-93da-4c12-963b-8b5e3b2e3677",
     "productName": "Коробка упаковочная",
     "plannedQty": 3,
+    "urgent": false,
+    "assignmentId": null,
     "actualQty": null,
     "from": "A-1-2",
     "to": null,
@@ -114,7 +117,7 @@ curl.exe --user operator "https://wms.example.test/demo/hs/wms/cells/A-1-1"
 
 ### POST /tasks
 
-Передай товар, тип операции, плановое количество и адреса. Допустимое количество — целое число от 1 до 999 999 999.
+Передай товар, тип операции, плановое количество и адреса. Допустимое количество — целое число от 1 до 999 999 999. Необязательное поле `urgent` принимает JSON-значения `true` и `false`. При отсутствии поля сохраняется `false`. Другие значения возвращают `400 INVALID_FIELD`. Поле `urgent` возвращается во всех карточках задания. Для старых заданий оно равно `false`.
 
 | Тип | `from` | `to` |
 |---|---|---|
@@ -127,6 +130,7 @@ curl.exe --user operator "https://wms.example.test/demo/hs/wms/cells/A-1-1"
   "type": "PICK",
   "productId": "ce461b61-93da-4c12-963b-8b5e3b2e3677",
   "plannedQty": 3,
+  "urgent": true,
   "from": "A-1-2",
   "to": null
 }
@@ -153,6 +157,8 @@ Content-Type: application/json
   "productId": "ce461b61-93da-4c12-963b-8b5e3b2e3677",
   "productName": "Коробка упаковочная",
   "plannedQty": 3,
+  "urgent": true,
+  "assignmentId": "c0cfa8a8-5125-440c-872d-d11296f0a296",
   "actualQty": null,
   "from": "A-1-2",
   "to": null,
@@ -162,6 +168,21 @@ Content-Type: application/json
   "employeeFirstName": "Алексей"
 }
 ~~~
+
+### POST /tasks/{id}/release
+
+Оператор может снять назначенного кладовщика. Кладовщик может вернуть в общий список своё задание. Передай `assignmentId` из актуальной карточки задания. Идентификатор меняется при каждом новом захвате. У свободного и выполненного задания поле равно `null`.
+
+~~~http
+POST /tasks/ef4dfad4-6a18-4f4f-9f89-e956fe6cdc8d/release
+Content-Type: application/json
+
+{"assignmentId":"c0cfa8a8-5125-440c-872d-d11296f0a296"}
+~~~
+
+Ответ `200` содержит карточку со статусом `OPEN`. Поля `assignmentId`, `startedAt` и поля исполнителя равны `null`. План, срочность, остатки и журнал сохраняются. Чтобы снова выполнить задание, кладовщик начинает его через `POST /tasks/{id}/start`.
+
+Чужое или свободное задание возвращает `404 TASK_NOT_FOUND`. Устаревший идентификатор назначения возвращает `409 ASSIGNMENT_CHANGED`, если задание всё ещё доступно вызывающей учётной записи. Выполненное задание возвращает `409 TASK_ALREADY_COMPLETED`, если оно доступно этой учётной записи. После потери ответа перечитай список заданий.
 
 ### POST /tasks/{id}/scan
 
@@ -201,6 +222,8 @@ Idempotency-Key: 8ae6551f-5b58-439d-8761-0c0367e973d7
   "productId": "ce461b61-93da-4c12-963b-8b5e3b2e3677",
   "productName": "Коробка упаковочная",
   "plannedQty": 3,
+  "urgent": true,
+  "assignmentId": null,
   "actualQty": 3,
   "from": "A-1-2",
   "to": null,
@@ -282,6 +305,7 @@ Idempotency-Key: 8ae6551f-5b58-439d-8761-0c0367e973d7
 | 403 | `FORBIDDEN` | Учётная запись не имеет права на действие |
 | 404 | `CELL_NOT_FOUND`, `PRODUCT_NOT_FOUND`, `TASK_NOT_FOUND`, `UNKNOWN_CODE` | Ячейка, товар или код не найдены, либо задание отсутствует или недоступно кладовщику |
 | 409 | `WRONG_PRODUCT`, `INSUFFICIENT_STOCK` | Отсканирован другой товар или не хватает остатка |
+| 409 | `ASSIGNMENT_CHANGED`, `TASK_START_REQUIRED` | Назначение сменилось или освобождённое задание ещё никто не взял через `start` |
 | 409 | `BARCODE_CONFLICT` | При обновлении штрихкод уже закреплён за другим товаром |
 | 409 | `KEY_REUSED`, `TASK_ALREADY_COMPLETED`, `WAREHOUSE_ALREADY_INITIALIZED` | Конфликт повторного запроса или состояния |
 | 413 | `BODY_TOO_LARGE` | Превышен лимит тела. 16 КиБ для клиентских POST и 1 МиБ для служебных POST |
