@@ -89,6 +89,7 @@ function buildWH(){
   });
 }
 const useMock=/* MODE */ false;
+const hasMicrophoneSettings = /* WINDOWS_MICROPHONE */ false;
 const WHD=useMock?buildWH():[{name:'Склад',addr:'',sectors:[],total:0,occupied:0,fill:0}];
 const WH_NAMES=WHD.map(w=>w.name);
 
@@ -234,6 +235,15 @@ const TPL={
     <div><h3 id="theme-heading">Тема оформления</h3><span class="mut" id="settings-theme-name"></span></div>
     <button class="settings-switch" id="settings-theme-toggle" type="button" role="switch" aria-label="Светлая тема" aria-checked="false"></button>
   </section>
+  ${hasMicrophoneSettings ? `<section class="pcard settings-card settings-microphone" aria-labelledby="microphone-heading">
+    <span class="settings-theme-icon" aria-hidden="true">${ic('mic')}</span>
+    <div>
+      <h3 id="microphone-heading"><label for="settings-microphone">Микрофон голосового помощника</label></h3>
+      <select class="inp" id="settings-microphone" aria-describedby="settings-microphone-status" disabled></select>
+      <button class="btn ghost" id="settings-microphone-refresh" type="button">Обновить список</button>
+      <p class="mut" id="settings-microphone-status" role="status"></p>
+    </div>
+  </section>` : ''}
   ${useMock ? '' : `<section class="pcard settings-rollback" aria-labelledby="rollback-heading">
     <h3 id="rollback-heading">Демонстрационная база</h3>
     <button class="btn danger" type="button" id="rollback-open">Полный откат демобазы</button>
@@ -285,9 +295,64 @@ themeToggle.addEventListener('click', async () => {
   }
 });
 
+const microphoneSelect = document.getElementById('settings-microphone');
+const microphoneStatus = document.getElementById('settings-microphone-status');
+let updatingMicrophone = false;
+let savedMicrophone = '';
+
+async function loadMicrophones() {
+  if (!microphoneSelect || updatingMicrophone) return;
+  updatingMicrophone = true;
+  microphoneSelect.disabled = true;
+  microphoneStatus.textContent = 'Загружаем устройства…';
+  try {
+    const {selected, devices} = await callHost('microphoneSettings');
+    const unavailable = selected && !devices.some(device => device.id === selected);
+    microphoneSelect.replaceChildren(
+      new Option('По умолчанию в Windows', ''),
+      ...devices.map(device => new Option(device.name, device.id)),
+    );
+    if (unavailable) {
+      const option = new Option('Сохранённый микрофон недоступен', selected);
+      option.disabled = true;
+      microphoneSelect.append(option);
+    }
+    savedMicrophone = selected;
+    microphoneSelect.value = selected;
+    microphoneStatus.textContent = unavailable
+      ? 'Подключите сохранённый микрофон или выберите другой.'
+      : devices.length ? '' : 'Windows не обнаружила подключённых микрофонов.';
+    microphoneSelect.disabled = false;
+  } catch (error) {
+    microphoneStatus.textContent = error.message;
+  } finally {
+    updatingMicrophone = false;
+  }
+}
+
+microphoneSelect?.addEventListener('change', async () => {
+  const deviceId = microphoneSelect.value;
+  updatingMicrophone = true;
+  microphoneSelect.disabled = true;
+  try {
+    await callHost('saveMicrophone', {deviceId});
+    savedMicrophone = deviceId;
+    microphoneStatus.textContent = 'Микрофон сохранён.';
+  } catch (error) {
+    microphoneSelect.value = savedMicrophone;
+    microphoneStatus.textContent = error.message;
+  } finally {
+    updatingMicrophone = false;
+    microphoneSelect.disabled = false;
+  }
+});
+
+document.getElementById('settings-microphone-refresh')?.addEventListener('click', loadMicrophones);
+
 function go(id) {
   if (id === 3) renderDashboard();
   if (id === 11) void openCatalog();
+  if (id === 12) void loadMicrophones();
   document.getElementById('frame' + S.active).classList.remove('active');
   S.active = id;
   document.getElementById('frame' + id).classList.add('active');

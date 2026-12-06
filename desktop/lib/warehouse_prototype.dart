@@ -166,6 +166,10 @@ window.chrome.webview.addEventListener('message', event => window.receiveWarehou
 }
 ''')
           .replaceFirst('/* MODE */ false', widget.useMock.toString())
+          .replaceFirst(
+            '/* WINDOWS_MICROPHONE */ false',
+            Platform.isWindows.toString(),
+          )
           .replaceFirst('/* RACK_SCENE */', rackScene)
           .replaceFirst('/* CHOICES */', choices)
           .replaceFirst('/* DASHBOARD_ADAPTER */', dashboard)
@@ -229,7 +233,14 @@ $voiceAssistant
 
   Future<void> _handleMessage(dynamic raw) async {
     if (raw is! Map || raw['id'] is! int) return;
-    if (widget.useMock && raw['action'] != 'saveTheme') return;
+    if (widget.useMock &&
+        !const {
+          'saveTheme',
+          'microphoneSettings',
+          'saveMicrophone',
+        }.contains(raw['action'])) {
+      return;
+    }
     final id = raw['id'] as int;
     final Map<dynamic, dynamic> data = raw;
     Object? result;
@@ -274,6 +285,16 @@ $voiceAssistant
           throw const WarehouseApiException('Неизвестная тема оформления.');
         }
         await _saveTheme(theme as String);
+        return null;
+      case 'microphoneSettings':
+        return _operatorSpeech.windows?.settings();
+      case 'saveMicrophone':
+        final deviceId = data['deviceId'];
+        final speech = _operatorSpeech.windows;
+        if (deviceId is! String || speech == null) {
+          throw const WarehouseApiException('Не удалось выбрать микрофон.');
+        }
+        await speech.select(deviceId);
         return null;
       case 'connect':
         final url = HttpWarehouseApi.parseBaseUrl(data['url'] as String);

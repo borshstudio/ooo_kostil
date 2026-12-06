@@ -4,9 +4,11 @@ import 'dart:io';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import 'warehouse_api.dart';
+import 'windows_speech.dart';
 
 class OperatorSpeech {
   final _speech = SpeechToText();
+  final windows = Platform.isWindows ? WindowsSpeech() : null;
   _Capture? _capture;
 
   Future<void> start(int id) async {
@@ -27,6 +29,14 @@ class OperatorSpeech {
   }
 
   Future<void> _start(_Capture capture) async {
+    final windowsSpeech = windows;
+    if (windowsSpeech != null) {
+      if (!capture.released) {
+        await windowsSpeech.start();
+        capture.listening = true;
+      }
+      return;
+    }
     final ready = await _speech.initialize(
       onError: (error) {
         final current = _capture;
@@ -41,15 +51,12 @@ class OperatorSpeech {
         'Микрофон недоступен. Проверьте разрешения или введите команду вручную.',
       );
     }
-    // The Windows plugin uses the default system recognizer.
-    final locale = Platform.isWindows
-        ? null
-        : (await _speech.locales())
-              .where((locale) => locale.localeId.toLowerCase().startsWith('ru'))
-              .firstOrNull
-              ?.localeId;
+    final locale = (await _speech.locales())
+        .where((locale) => locale.localeId.toLowerCase().startsWith('ru'))
+        .firstOrNull
+        ?.localeId;
     if (capture.released) return;
-    if (!Platform.isWindows && locale == null) {
+    if (locale == null) {
       throw const WarehouseApiException(
         'Русское распознавание недоступно. Проверьте настройки диктовки.',
       );
@@ -81,6 +88,10 @@ class OperatorSpeech {
     try {
       await capture.starting;
       if (!capture.listening) return '';
+      final windowsSpeech = windows;
+      if (windowsSpeech != null) {
+        return await windowsSpeech.finish(cancel: cancel);
+      }
       if (cancel) {
         await _speech.cancel();
         return '';

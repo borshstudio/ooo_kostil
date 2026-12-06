@@ -825,6 +825,14 @@ textarea.inp { resize: vertical; }
   width: min(100%, 560px);
 }
 .settings-card h3 { margin: 0 0 3px; font-size: 15px; }
+.settings-microphone {
+  grid-template-columns: auto minmax(0, 1fr);
+  margin-top: var(--space-l);
+}
+.settings-microphone .inp { width: 100%; margin-top: var(--space-s); }
+.settings-microphone .btn { margin-top: var(--space-s); }
+.settings-microphone p { margin: var(--space-s) 0 0; }
+.settings-microphone p:empty { display: none; }
 .settings-theme-icon {
   display: grid;
   place-items: center;
