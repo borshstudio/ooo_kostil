@@ -1,0 +1,98 @@
+name: Package SmartWarehouse release
+
+on:
+  push:
+    tags: ['v*-rc.*']
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.2'
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-24.04
+            asset: SmartWarehouse-Android.apk
+          - platform: windows
+            runner: windows-2022
+            asset: SmartWarehouse-Windows-x64.zip
+          - platform: macos
+            runner: macos-15
+            asset: SmartWarehouse-macOS.zip
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Flutter
+        shell: pwsh
+        run: |
+          git clone --quiet --depth 1 --branch $env:FLUTTER_VERSION https://github.com/flutter/flutter.git "$env:RUNNER_TEMP/flutter"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:RUNNER_TEMP/flutter/bin" >> $env:GITHUB_PATH
+      - name: Build Android APK
+        if: matrix.platform == 'android'
+        working-directory: mobile
+        run: |
+          flutter build apk --release --android-skip-build-dependency-validation
+          cp build/app/outputs/flutter-apk/app-release.apk "../${{ matrix.asset }}"
+      - name: Build and package Windows app
+        if: matrix.platform == 'windows'
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bundle = 'build/windows/x64/runner/Release'
+          foreach ($file in @('smart_warehouse_desktop.exe', 'flutter_windows.dll', 'webview_windows_plugin.dll', 'data/app.so', 'data/icudtl.dat')) {
+            if (!(Test-Path -LiteralPath (Join-Path $bundle $file) -PathType Leaf)) {
+              throw "Missing release file: $file"
+            }
+          }
+          Compress-Archive -Path "$bundle/*" -DestinationPath "../${{ matrix.asset }}"
+      - name: Build and package macOS app
+        if: matrix.platform == 'macos'
+        working-directory: desktop
+        run: |
+          flutter build macos --release
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/macos/Build/Products/Release/smart_warehouse_desktop.app "../${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
+            --title "УмныйСклад $GITHUB_REF_NAME" \
+            --notes 'Сборки Android, Windows и macOS. Android APK подписан отладочным ключом CI и может потребовать отдельной установки. macOS ZIP не нотарифицирован Apple.' \
+            release-assets/SmartWarehouse-Android.apk \
+            release-assets/SmartWarehouse-Windows-x64.zip \
+            release-assets/SmartWarehouse-macOS.zip
