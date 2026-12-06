@@ -199,6 +199,37 @@
     <fullTextSearch>Use</fullTextSearch>
     <dataHistory>Use</dataHistory>
   </attributes>
+  <attributes uuid="deba927c-53c2-4346-b0ad-93bf7775aaa8">
+    <name>Срочное</name>
+    <synonym>
+      <key>ru</key>
+      <value>Срочное</value>
+    </synonym>
+    <type>
+      <types>Boolean</types>
+    </type>
+    <minValue xsi:type="core:UndefinedValue"/>
+    <maxValue xsi:type="core:UndefinedValue"/>
+    <fillValue xsi:type="core:UndefinedValue"/>
+    <dataHistory>Use</dataHistory>
+  </attributes>
+  <attributes uuid="c6a2eb08-9c97-4f2f-9740-ddaf4c14bcd1">
+    <name>ИдентификаторНазначения</name>
+    <synonym>
+      <key>ru</key>
+      <value>Идентификатор назначения</value>
+    </synonym>
+    <type>
+      <types>String</types>
+      <stringQualifiers>
+        <length>36</length>
+      </stringQualifiers>
+    </type>
+    <minValue xsi:type="core:UndefinedValue"/>
+    <maxValue xsi:type="core:UndefinedValue"/>
+    <fillValue xsi:type="core:UndefinedValue"/>
+    <dataHistory>Use</dataHistory>
+  </attributes>
   <tabularSections uuid="1e49750e-0f55-4a27-acc2-f6d11dc5d7d3">
     <producedTypes>
       <objectType typeId="d795cec9-05b7-4719-b082-2de386d5b023" valueTypeId="99ffceaf-95d0-4123-ba5a-cd18490eee61"/>
