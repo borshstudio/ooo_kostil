@@ -1,0 +1,47 @@
+name: Package SmartWarehouse for Windows
+
+on:
+  push:
+    branches:
+      - build/windows-8cf3cd9
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Flutter
+        shell: pwsh
+        run: |
+          git clone --quiet --depth 1 --branch 3.47.9 https://github.com/flutter/flutter.git "$env:RUNNER_TEMP\flutter"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:RUNNER_TEMP\flutter\bin" >> $env:GITHUB_PATH
+      - name: Build Windows x64 release
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter build windows --release --no-pub
+      - name: Check Windows bundle
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          $release = 'build/windows/x64/runner/Release'
+          foreach ($file in @('smart_warehouse_desktop.exe', 'flutter_windows.dll', 'webview_windows_plugin.dll', 'data/app.so', 'data/icudtl.dat', 'data/flutter_assets/assets/prototype/index.html')) {
+            if (!(Test-Path -LiteralPath (Join-Path $release $file) -PathType Leaf)) {
+              throw "Missing release file: $file"
+            }
+          }
+      - name: Upload Windows archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartWarehouse-Windows-x64-8cf3cd9
+          path: desktop/build/windows/x64/runner/Release/
+          if-no-files-found: error
