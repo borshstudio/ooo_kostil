@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:sklad_mobile/cell_address.dart';
 import 'package:sklad_mobile/demo_warehouse.dart';
 import 'package:sklad_mobile/main.dart';
+import 'package:sklad_mobile/task_list.dart';
 import 'package:sklad_mobile/voice_panel.dart';
 import 'package:sklad_mobile/warehouse_api.dart';
 import 'package:sklad_mobile/warehouse_scene.dart';
@@ -50,10 +51,8 @@ void main() {
       return null;
     });
     await tapWorkspaceIcon(tester, 'Связь с оператором');
-    await tester.enterText(find.byType(TextFormField), '+7 (999) 123-45-67');
-    await tap(find.text('Открыть телефон'));
     expect(dialCalls.single.method, 'dial');
-    expect(dialCalls.single.arguments, '+79991234567');
+    expect(dialCalls.single.arguments, '+73222285267');
 
     await startTestShift(tester);
     await tapWorkspaceIcon(tester, 'Активные');
@@ -317,15 +316,24 @@ void main() {
       await tester.pumpWidget(const WarehouseApp());
       await tap('Открыть деморежим');
       await startTestShift(tester);
+      expect(find.text('Приоритет: Срочно'), findsOneWidget);
       await tap('Размещение · №1');
       expect(find.text('Новый'), findsOneWidget);
+      expect(find.text('Приоритет'), findsOneWidget);
+      expect(find.text('Срочно'), findsOneWidget);
       await tap('Принять заказ');
       expect(find.text('В работе'), findsOneWidget);
+      expect(find.text('Приоритет'), findsOneWidget);
+      expect(find.text('Срочно'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tapWorkspaceIcon(tester, 'Активные');
       await tap('Размещение · №1');
       expect(find.byType(CheckboxListTile), findsNothing);
+      expect(find.text('Заказ №1'), findsNothing);
+      expect(find.text('Номер задания'), findsNothing);
+      expect(find.text('Операция'), findsOneWidget);
+      expect(find.text('Подшипник 6204'), findsOneWidget);
       expect(canConfirm(), isFalse);
       await tap('Открыть карту');
       expect(find.text('Выбрать задания'), findsNothing);
@@ -337,7 +345,6 @@ void main() {
       expect(find.byType(TextField), findsNothing);
       expect(find.text(scanDestinationLabel), findsNothing);
       await scanProductUnits(tester, 1, repeatFrame: true);
-      expect(find.text('Заказ №1'), findsOneWidget);
       expect(find.text('Отсканировано 1 из 10'), findsOneWidget);
       expect(find.text(scanDestinationLabel), findsNothing);
       await tester.pageBack();
@@ -352,20 +359,24 @@ void main() {
         checkBarcodeFormat: true,
       );
       expect(find.textContaining('Нужна ячейка A-1-1'), findsOneWidget);
+      expect(find.text('Заказ №1'), findsOneWidget);
       expect(canConfirm(), isFalse);
       await scanCellQr(tester, scanDestinationLabel, 'A-1-1');
+      expect(find.text('Заказ №1'), findsNothing);
       await tap('Подтвердить операцию');
       expect(find.text('Выполнено · 10 шт.'), findsOneWidget);
       await tap('К заданиям');
 
       await tapWorkspaceIcon(tester, 'Профиль');
       await tap('Размещение · №1');
+      expect(find.text('Срочно'), findsOneWidget);
       expect(find.text('Заказ доступен только для просмотра'), findsOneWidget);
       expect(find.text('Подтвердить операцию'), findsNothing);
       await tap('Закрыть');
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       await tapWorkspaceIcon(tester, 'Новые');
+      expect(find.text('Приоритет: Обычный'), findsOneWidget);
       await tap('Перемещение · №2');
       await tap('Принять заказ');
       expect(find.byType(CheckboxListTile), findsNothing);
@@ -453,6 +464,57 @@ void main() {
       await tester.tap(find.byTooltip('Найти ячейку'));
       await tester.pumpAndSettle();
       expect(find.text('1 шт.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'urgent orders precede normal orders in 1C order within each group',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final warehouse = WarehouseApi(
+        Uri.parse('https://test.local/warehouse/hs/wms/'),
+        username: 'worker',
+        password: 'test',
+        client: MockClient((request) async {
+          expect(request.url.queryParameters, {'status': 'OPEN'});
+          return http.Response(
+            jsonEncode([
+              for (final (id, urgent) in [
+                ('1', false),
+                ('2', true),
+                ('3', null),
+                ('4', true),
+              ])
+                {
+                  'id': id,
+                  'type': 'PUTAWAY',
+                  'status': 'OPEN',
+                  'productId': 'p1',
+                  'productName': 'Bearing',
+                  'plannedQty': 1,
+                  'to': 'A-1-1',
+                  if (urgent != null) 'urgent': urgent,
+                },
+            ]),
+            200,
+          );
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(home: Workbench(warehouse: warehouse, demo: false)),
+      );
+      await tester.pumpAndSettle();
+
+      final cards = tester.widgetList<WarehouseTaskCard>(
+        find.byType(WarehouseTaskCard),
+      );
+      expect(cards.map((card) => card.task.id), ['2', '4', '1', '3']);
+      expect(find.text('Приоритет: Срочно'), findsNWidgets(2));
+      expect(find.text('Приоритет: Обычный'), findsNWidgets(2));
     },
   );
 

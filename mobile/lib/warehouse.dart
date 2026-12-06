@@ -18,6 +18,7 @@ class WarehouseTask {
     this.from,
     this.to,
     this.done = false,
+    this.urgent = false,
     this.employeeId,
     this.employeeFirstName,
     this.employeeLastName,
@@ -32,6 +33,7 @@ class WarehouseTask {
     actualQty: json['actualQty'] as int?,
     from: json['from'] as String?,
     to: json['to'] as String?,
+    urgent: json['urgent'] == true,
     employeeId: json['employeeId'] as String?,
     employeeFirstName: json['employeeFirstName'] as String?,
     employeeLastName: json['employeeLastName'] as String?,
@@ -51,11 +53,14 @@ class WarehouseTask {
   final String? from;
   final String? to;
   final bool done;
+  final bool urgent;
   final String? employeeId;
   final String? employeeFirstName;
   final String? employeeLastName;
 
   bool get assigned => employeeId != null;
+
+  String get priorityLabel => urgent ? 'Срочно' : 'Обычный';
 
   bool matchesExecution(WarehouseTask other) =>
       id == other.id &&

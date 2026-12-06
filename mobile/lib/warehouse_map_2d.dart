@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import 'picking_route.dart';
 import 'warehouse_design.dart';
@@ -30,6 +31,7 @@ class WarehouseMap2d extends StatefulWidget {
 
 class _WarehouseMap2dState extends State<WarehouseMap2d> {
   final _transform = TransformationController();
+  final _rows = ScrollController();
   _PlanGeometry? _geometry;
   bool _focused = false;
 
@@ -48,12 +50,14 @@ class _WarehouseMap2dState extends State<WarehouseMap2d> {
   @override
   void dispose() {
     _transform.dispose();
+    _rows.dispose();
     super.dispose();
   }
 
   void _reset() {
     _focused = false;
     _transform.value = Matrix4.identity();
+    if (_rows.hasClients) _rows.jumpTo(0);
   }
 
   void _move(Offset point, double zoom) {
@@ -75,6 +79,15 @@ class _WarehouseMap2dState extends State<WarehouseMap2d> {
       return;
     }
     _focused = true;
+    if (widget.layout.wide) {
+      if (_rows.hasClients) {
+        final position = _rows.position;
+        final offset =
+            geometry.center(tile.point).dx - position.viewportDimension / 2;
+        _rows.jumpTo(offset.clamp(0, position.maxScrollExtent));
+      }
+      return;
+    }
     _move(
       geometry.cell(tile.point).center,
       (100 / geometry.unitX).clamp(2.0, 5.0),
@@ -84,10 +97,6 @@ class _WarehouseMap2dState extends State<WarehouseMap2d> {
   @override
   Widget build(BuildContext context) {
     final layout = widget.layout;
-    final zones = {
-      for (final rack in layout.racks)
-        rack.zone: (left: rack.left, width: rack.width),
-    };
     final targets = widget.route.stops.map((stop) => stop.address).toSet();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -95,84 +104,53 @@ class _WarehouseMap2dState extends State<WarehouseMap2d> {
         WarehouseMapViewport(
           controls: [WarehouseMapResetButton(onPressed: _reset)],
           builder: (size) {
-            final geometry = _PlanGeometry(size, layout);
+            final content = Size(
+              layout.wide
+                  ? max(size.width, (layout.width - 1) * 64.0 + 34)
+                  : size.width,
+              size.height,
+            );
+            final geometry = _PlanGeometry(content, layout);
             _geometry = geometry;
-            return InteractiveViewer(
-              transformationController: _transform,
-              maxScale: 5,
-              onInteractionStart: (_) => _focused = false,
-              child: Stack(
-                children: [
-                  for (final zone in zones.entries)
-                    Positioned(
-                      top: geometry.top - 20,
-                      left: geometry.left + zone.value.left * geometry.unitX,
-                      width: zone.value.width * geometry.unitX,
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            'Зона ${zone.key}',
-                            style: const TextStyle(
-                              color: wmsText,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  for (final rack in layout.racks)
-                    Positioned.fromRect(
-                      rect: geometry.rack(rack.left, rack.y, rack.width),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: mapRack,
-                          border: Border.all(color: mapRail),
-                          borderRadius: BorderRadius.circular(5),
-                        ),
-                      ),
-                    ),
-                  for (final tile in layout.tiles.values)
-                    Positioned.fromRect(
-                      rect: geometry.cell(tile.point),
-                      child: _CellTile(
-                        address: tile.cell.address,
-                        occupied: tile.cell.occupied,
-                        target: targets.contains(tile.cell.address),
-                        active: tile.cell.address == widget.nextAddress,
-                        source:
-                            tile.cell.address == widget.route.startAddress &&
-                            !targets.contains(tile.cell.address),
-                        destinationLabel: widget.destinationLabel,
-                      ),
-                    ),
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: CustomPaint(
-                        painter: _PlanRoutePainter(
-                          route: widget.route,
-                          geometry: geometry,
-                          completedStops: widget.completedStops,
-                        ),
+            final plan = _plan(geometry, targets);
+            if (!layout.wide) {
+              return InteractiveViewer(
+                transformationController: _transform,
+                maxScale: 5,
+                onInteractionStart: (_) => _focused = false,
+                child: plan,
+              );
+            }
+
+            return Stack(
+              children: [
+                Positioned.fill(
+                  child: NotificationListener<UserScrollNotification>(
+                    onNotification: (notification) {
+                      if (notification.direction != ScrollDirection.idle) {
+                        _focused = false;
+                      }
+                      return false;
+                    },
+                    child: Scrollbar(
+                      controller: _rows,
+                      thumbVisibility: true,
+                      child: SingleChildScrollView(
+                        controller: _rows,
+                        scrollDirection: Axis.horizontal,
+                        child: SizedBox.fromSize(size: content, child: plan),
                       ),
                     ),
                   ),
+                ),
+                for (final rack in layout.zoneLabels.values)
                   Positioned(
-                    left: geometry.left + 5,
-                    bottom: 45,
-                    child: Text(
-                      'Зона отдыха',
-                      style: TextStyle(
-                        color: widget.route.startAddress == null
-                            ? mapRoute
-                            : wmsMuted,
-                        fontSize: 11,
-                      ),
-                    ),
+                    top: geometry.rack(rack.left, rack.y, rack.width).top - 20,
+                    left: 13,
+                    right: 13,
+                    child: IgnorePointer(child: _sectorHeader(rack.zone)),
                   ),
-                ],
-              ),
+              ],
             );
           },
         ),
@@ -183,18 +161,122 @@ class _WarehouseMap2dState extends State<WarehouseMap2d> {
       ],
     );
   }
+
+  Widget _plan(_PlanGeometry geometry, Set<String> targets) {
+    final layout = geometry.layout;
+    final size = geometry.size;
+    final rest = geometry.center(layout.restArea);
+    return Stack(
+      children: [
+        if (!layout.wide)
+          for (final rack in layout.zoneLabels.values)
+            Positioned(
+              top: geometry.rack(rack.left, rack.y, rack.width).top - 20,
+              left: geometry.left + rack.left * geometry.unitX,
+              width: rack.width * geometry.unitX,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'Зона ${rack.zone}',
+                    style: const TextStyle(
+                      color: wmsText,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        for (final rack in layout.racks)
+          Positioned.fromRect(
+            rect: geometry
+                .rack(rack.left, rack.y, rack.width)
+                .inflate(layout.wide ? 2 : 0),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: mapRack,
+                border: Border.all(color: mapRail),
+                borderRadius: BorderRadius.circular(5),
+              ),
+            ),
+          ),
+        for (final tile in layout.tiles.values)
+          Positioned.fromRect(
+            rect: geometry.cell(tile.point),
+            child: _CellTile(
+              address: tile.cell.address,
+              occupied: tile.cell.occupied,
+              target: targets.contains(tile.cell.address),
+              active: tile.cell.address == widget.nextAddress,
+              source:
+                  tile.cell.address == widget.route.startAddress &&
+                  !targets.contains(tile.cell.address),
+              destinationLabel: widget.destinationLabel,
+              separated: layout.wide,
+            ),
+          ),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: CustomPaint(
+              painter: _PlanRoutePainter(
+                route: widget.route,
+                geometry: geometry,
+                completedStops: widget.completedStops,
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          left: (rest.dx + 7).clamp(5.0, max(5.0, size.width - 85)),
+          top: (rest.dy + 6).clamp(0.0, size.height - 44),
+          child: Text(
+            'Зона отдыха',
+            style: TextStyle(
+              color: widget.route.startAddress == null ? mapRoute : wmsMuted,
+              fontSize: 11,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _sectorHeader(String zone) {
+    final cells = widget.layout.tiles.values.where(
+      (tile) => tile.cell.zone == zone,
+    );
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          'Сектор $zone',
+          style: const TextStyle(
+            color: wmsText,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        Text(
+          '${cells.where((tile) => tile.cell.occupied).length} из ${cells.length} занято',
+          style: const TextStyle(color: wmsMuted, fontSize: 11),
+        ),
+      ],
+    );
+  }
 }
 
 class _PlanGeometry {
   _PlanGeometry(this.size, this.layout)
-    : unitX = min((size.width - 18) / layout.width, 52.0),
+    : unitX = layout.wide ? 64 : min((size.width - 18) / layout.width, 52.0),
       unitY = min((size.height - 98) / layout.height, 52.0);
 
   final Size size;
   final WarehouseLayout layout;
   final double unitX;
   final double unitY;
-  double get left => (size.width - layout.width * unitX) / 2;
+  double get left =>
+      layout.wide ? -20 : (size.width - layout.width * unitX) / 2;
   double get top => (size.height - 28 - layout.height * unitY) / 2;
   double get rackHeight => unitY * 0.76;
 
@@ -208,8 +290,14 @@ class _PlanGeometry {
     rackHeight,
   );
 
-  Rect cell(GridPoint point) =>
-      rack(point.x, point.y, 1).deflate(min(1.1, min(unitX, rackHeight) / 5));
+  Rect cell(GridPoint point) => rack(
+    point.x,
+    point.y,
+    1,
+  ).deflate(min(layout.wide ? 3.2 : 1.1, min(unitX, rackHeight) / 5));
+
+  Offset entry(GridPoint point, GridPoint approach) =>
+      approach.y > point.y ? cell(point).bottomCenter : cell(point).topCenter;
 }
 
 class _CellTile extends StatelessWidget {
@@ -220,6 +308,7 @@ class _CellTile extends StatelessWidget {
     required this.active,
     required this.source,
     required this.destinationLabel,
+    required this.separated,
   });
 
   final String address;
@@ -228,6 +317,7 @@ class _CellTile extends StatelessWidget {
   final bool active;
   final bool source;
   final String destinationLabel;
+  final bool separated;
 
   @override
   Widget build(BuildContext context) {
@@ -261,21 +351,39 @@ class _CellTile extends StatelessWidget {
           borderRadius: BorderRadius.circular(4),
           border: Border.all(color: border),
         ),
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                address,
-                style: TextStyle(
-                  color: active ? wmsBackground : wmsText,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    address,
+                    style: TextStyle(
+                      color: active ? wmsBackground : wmsText,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
+            if (separated && occupied && !active && !target && !source)
+              Positioned(
+                left: 3,
+                right: 3,
+                bottom: 1,
+                child: Container(
+                  height: 2,
+                  decoration: BoxDecoration(
+                    color: wmsOrange,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -322,7 +430,7 @@ class _PlanRoutePainter extends CustomPainter {
     );
     if (route.startAddress case final address?) {
       final tile = geometry.layout.tiles[address]!;
-      final edge = geometry.cell(tile.point).bottomCenter;
+      final edge = geometry.entry(tile.point, route.path.first);
       final paint = Paint()
         ..color = mapRoute
         ..strokeWidth = 1.4;
@@ -333,7 +441,7 @@ class _PlanRoutePainter extends CustomPainter {
     for (final (index, stop) in route.stops.indexed) {
       final center = geometry.center(stop.point);
       final tile = geometry.layout.tiles[stop.address]!;
-      final edge = geometry.cell(tile.point).bottomCenter;
+      final edge = geometry.entry(tile.point, stop.point);
       canvas.drawLine(
         edge,
         center,

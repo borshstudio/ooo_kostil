@@ -4,54 +4,114 @@ import 'dart:math';
 import 'warehouse.dart';
 
 typedef GridPoint = Point<int>;
+typedef WarehouseRack = ({String zone, int left, int y, int width});
 
 class WarehouseLayout {
   WarehouseLayout(List<MapCell> cells) {
-    final grouped = <String, List<MapCell>>{};
+    final grouped = <String, Map<int, List<MapCell>>>{};
     for (final cell in cells) {
-      (grouped[cell.zone] ??= []).add(cell);
+      final rows = grouped[cell.zone] ??= {};
+      (rows[cell.row] ??= []).add(cell);
     }
-
-    var left = 1;
-    var maxRows = 1;
-    for (final zone in grouped.keys.toList()..sort()) {
-      final zoneCells = grouped[zone]!;
-      final rows = zoneCells.map((cell) => cell.row).toSet().toList()..sort();
-      final columns = zoneCells.map((cell) => cell.column).toSet().toList()
-        ..sort();
-      final columnIndex = {for (final (i, col) in columns.indexed) col: i};
-      maxRows = max(maxRows, rows.length);
-      for (final (index, row) in rows.indexed) {
-        final y = index * 2 + 1;
-        racks.add((zone: zone, left: left, y: y, width: columns.length));
-        for (var x = left; x < left + columns.length; x++) {
-          _shelves.add(Point(x, y));
+    final zones = grouped.keys.toList()..sort();
+    final columnsByZone = {
+      for (final zone in zones)
+        zone: _columns(grouped[zone]!.values.expand((row) => row)),
+    };
+    wide = columnsByZone.values.any((columns) => columns.length > 10);
+    if (wide) {
+      _buildParallelRacks(zones, grouped);
+    } else {
+      var left = 1;
+      var maxRows = 1;
+      for (final zone in zones) {
+        final rows = grouped[zone]!;
+        final columns = columnsByZone[zone]!;
+        maxRows = max(maxRows, rows.length);
+        for (final (index, row) in (rows.keys.toList()..sort()).indexed) {
+          _addRack(zone, rows[row]!, columns, left: left, y: index * 2 + 1);
         }
-        for (final cell in zoneCells.where((cell) => cell.row == row)) {
-          tiles[cell.address] = (
-            cell: cell,
-            point: Point(left + columnIndex[cell.column]!, y),
-          );
-        }
+        left += columns.length + 1;
       }
-      left += columns.length + 1;
+      width = max(3, left);
+      height = maxRows * 2 + 1;
+      restArea = Point(0, height - 1);
     }
-    width = max(3, left);
-    height = maxRows * 2 + 1;
-    restArea = Point(0, height - 1);
   }
 
   final tiles = <String, ({MapCell cell, GridPoint point})>{};
-  final racks = <({String zone, int left, int y, int width})>[];
+  final racks = <WarehouseRack>[];
+  final zoneLabels = <String, WarehouseRack>{};
   final _shelves = <GridPoint>{};
+  final _access = <String, GridPoint>{};
+  late final bool wide;
   late final int width;
   late final int height;
   late final GridPoint restArea;
 
-  GridPoint? access(String address) {
-    final point = tiles[address]?.point;
-    return point == null ? null : Point(point.x, point.y + 1);
+  static List<int> _columns(Iterable<MapCell> cells) =>
+      cells.map((cell) => cell.column).toSet().toList()..sort();
+
+  void _buildParallelRacks(
+    List<String> zones,
+    Map<String, Map<int, List<MapCell>>> grouped,
+  ) {
+    final columns = _columns(
+      grouped.values.expand((rows) => rows.values).expand((cells) => cells),
+    );
+    var y = 1;
+    var restY = 2;
+    for (final (index, zone) in zones.indexed) {
+      final rows = grouped[zone]!;
+      final firstZone = index == 0;
+      for (final row in rows.keys.toList()..sort()) {
+        final cells = rows[row]!;
+        final lastColumn = cells.map((cell) => cell.column).reduce(max);
+        _addRack(
+          zone,
+          cells,
+          columns.takeWhile((column) => column <= lastColumn).toList(),
+          left: 1,
+          y: y,
+          accessSide: firstZone ? 1 : -1,
+        );
+        y += 2;
+      }
+      if (firstZone && zones.length > 1) {
+        restY = y - 1;
+        y++;
+      }
+    }
+    width = racks.map((rack) => rack.width).reduce(max) + 2;
+    height = y;
+    restArea = Point(0, restY);
   }
+
+  void _addRack(
+    String zone,
+    List<MapCell> cells,
+    List<int> columns, {
+    required int left,
+    required int y,
+    int accessSide = 1,
+  }) {
+    final rack = (zone: zone, left: left, y: y, width: columns.length);
+    racks.add(rack);
+    zoneLabels.putIfAbsent(zone, () => rack);
+    final positions = <int, int>{};
+    for (final (index, column) in columns.indexed) {
+      final x = left + index;
+      positions[column] = x;
+      _shelves.add(Point(x, y));
+    }
+    for (final cell in cells) {
+      final x = positions[cell.column]!;
+      tiles[cell.address] = (cell: cell, point: Point(x, y));
+      _access[cell.address] = Point(x, y + accessSide);
+    }
+  }
+
+  GridPoint? access(String address) => _access[address];
 
   bool isAisle(GridPoint point) =>
       point.x >= 0 &&

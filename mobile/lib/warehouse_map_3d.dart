@@ -30,11 +30,13 @@ class _WarehouseMap3dState extends State<WarehouseMap3d>
     with AutomaticKeepAliveClientMixin<WarehouseMap3d> {
   Matrix4 _orientation = initialWarehouseOrientation();
   bool _rotationEnabled = false;
-  double _zoom = 1;
+  late double _zoom = _initialZoom;
   double _gestureZoom = 1;
   double _gestureTwist = 0;
   Offset _pan = Offset.zero;
   bool _focus = false;
+
+  double get _initialZoom => widget.layout.wide ? 2.8 : 1;
 
   @override
   bool get wantKeepAlive => true;
@@ -42,6 +44,11 @@ class _WarehouseMap3dState extends State<WarehouseMap3d>
   @override
   void didUpdateWidget(covariant WarehouseMap3d oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.layout.wide != oldWidget.layout.wide) {
+      _zoom = _initialZoom;
+      _pan = Offset.zero;
+      _focus = false;
+    }
     if (widget.nextAddress != oldWidget.nextAddress) {
       if (widget.nextAddress == null) _focus = false;
       if (_focus) _pan = Offset.zero;
@@ -51,13 +58,13 @@ class _WarehouseMap3dState extends State<WarehouseMap3d>
   void _reset() => setState(() {
     _orientation = initialWarehouseOrientation();
     _rotationEnabled = false;
-    _zoom = 1;
+    _zoom = _initialZoom;
     _pan = Offset.zero;
     _focus = false;
   });
 
   void _showCell() => setState(() {
-    _zoom = 1;
+    _zoom = widget.layout.wide ? 5 : 1;
     _pan = Offset.zero;
     _focus = true;
   });
@@ -84,7 +91,14 @@ class _WarehouseMap3dState extends State<WarehouseMap3d>
 
       final previousZoom = _zoom;
       if (multipleFingers) {
-        _zoom = (_gestureZoom * details.scale).clamp(0.7, 4.0);
+        _zoom = (_gestureZoom * details.scale).clamp(
+          0.7,
+          widget.layout.wide ? 7.0 : 4.0,
+        );
+        if (widget.layout.wide && _focus && _zoom <= 1) {
+          _focus = false;
+          _pan = Offset.zero;
+        }
         // Twist around the current viewing axis, even after tilting the scene.
         final twist = details.rotation - _gestureTwist;
         if (_rotationEnabled && twist != 0) {
@@ -99,15 +113,28 @@ class _WarehouseMap3dState extends State<WarehouseMap3d>
             delta +
             (anchor - size.center(Offset.zero) - _pan) *
                 (1 - _zoom / previousZoom);
-        _pan = Offset(
-          next.dx.clamp(-size.width, size.width),
-          next.dy.clamp(-size.height, size.height),
-        );
+        _pan = widget.layout.wide
+            ? _scene(next).boundedPan(size)
+            : Offset(
+                next.dx.clamp(-size.width, size.width),
+                next.dy.clamp(-size.height, size.height),
+              );
       } else {
         _pan = Offset.zero;
       }
     });
   }
+
+  WarehouseScenePainter _scene(Offset pan) => WarehouseScenePainter(
+    layout: widget.layout,
+    route: widget.route,
+    nextAddress: widget.nextAddress,
+    completedStops: widget.completedStops,
+    orientation: _orientation,
+    zoom: _zoom,
+    pan: pan,
+    focused: _focus,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -152,18 +179,7 @@ class _WarehouseMap3dState extends State<WarehouseMap3d>
                         ..onUpdate = (details) => _onScaleUpdate(details, size),
                     ),
               },
-              child: CustomPaint(
-                painter: WarehouseScenePainter(
-                  layout: widget.layout,
-                  route: widget.route,
-                  nextAddress: widget.nextAddress,
-                  completedStops: widget.completedStops,
-                  orientation: _orientation,
-                  zoom: _zoom,
-                  pan: _pan,
-                  focused: _focus,
-                ),
-              ),
+              child: CustomPaint(painter: _scene(_pan)),
             ),
           ),
         ),

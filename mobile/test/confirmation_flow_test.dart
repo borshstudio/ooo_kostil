@@ -125,6 +125,7 @@ void main() {
       await scanCellQr(tester, scanDestinationLabel, 'A-1-2');
       await tap(tester, 'Подтвердить операцию');
       expect(find.text('Задание уже выполнено.'), findsOneWidget);
+      expect(find.text('Заказ №t1'), findsOneWidget);
       expect(find.text('Выполнено · 2 шт.'), findsOneWidget);
       await tap(tester, 'К заданиям');
       expect(find.text('Размещение · №t1'), findsNothing);

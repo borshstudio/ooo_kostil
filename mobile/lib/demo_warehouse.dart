@@ -32,6 +32,7 @@ class DemoWarehouse implements Warehouse {
       productName: 'Подшипник 6204',
       plannedQty: 10,
       to: 'A-1-1',
+      urgent: true,
     ),
     WarehouseTask(
       id: '2',
@@ -153,6 +154,7 @@ class DemoWarehouse implements Warehouse {
         from: task.from,
         to: task.to,
         done: actualQty != null,
+        urgent: task.urgent,
         employeeId: 'demo-worker',
       );
 

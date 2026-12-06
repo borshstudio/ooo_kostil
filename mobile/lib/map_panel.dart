@@ -298,6 +298,14 @@ class _MapPanelState extends State<MapPanel>
           if (layout != null && layout.tiles.isEmpty)
             const Text('Нет ячеек для отображения.'),
           if (canShowMap) ...[
+            if (layout.wide)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 6),
+                child: Text(
+                  'Ориентировочная схема',
+                  style: TextStyle(color: wmsMuted, fontSize: 12),
+                ),
+              ),
             switch (_view) {
               _MapView.plan => WarehouseMap2d(
                 key: const ValueKey('warehouse-map-2d'),

@@ -61,6 +61,7 @@ void main() {
       await scan(tester, '00123');
       await tapText(tester, 'Приступить');
       expect(find.text('Детали заказа'), findsOneWidget);
+      expect(find.text('Статус'), findsOneWidget);
       expect(find.text('В работе'), findsOneWidget);
       expect(find.text('Отсканировано 1 из 10'), findsOneWidget);
       expect(find.text(scanDestinationLabel), findsNothing);
@@ -151,7 +152,12 @@ void main() {
         expect(find.text('Детали заказа'), findsNothing);
 
         await tapText(tester, 'Приступить');
-        expect(find.text('Заказ №3'), findsOneWidget);
+        expect(find.text('Заказ №3'), findsNothing);
+        expect(find.text('Номер задания'), findsNothing);
+        expect(find.text('Операция'), findsOneWidget);
+        expect(find.text('Размещение'), findsOneWidget);
+        expect(find.text('Товар'), findsOneWidget);
+        expect(find.text('Коробка'), findsOneWidget);
         expect(find.text('Отсканировано 1 из 1'), findsOneWidget);
         expect(find.text(scanDestinationLabel), findsOneWidget);
         expect(lookups, ['2000000000022', '2000000000022']);

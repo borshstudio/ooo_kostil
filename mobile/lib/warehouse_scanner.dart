@@ -8,10 +8,12 @@ class WarehouseScanner extends StatelessWidget {
     super.key,
     required this.cellQr,
     required this.onDetect,
+    this.buildError,
   });
 
   final bool cellQr;
   final ValueChanged<BarcodeCapture> onDetect;
+  final Widget Function(String message)? buildError;
 
   @override
   Widget build(BuildContext context) => SizedBox(
@@ -31,17 +33,20 @@ class WarehouseScanner extends StatelessWidget {
             scanWindow: frame,
             placeholderBuilder: (context) =>
                 const Center(child: CircularProgressIndicator()),
-            errorBuilder: (context, error) => Center(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(
+            errorBuilder: (context, error) {
+              final message =
                   error.errorCode == MobileScannerErrorCode.permissionDenied
-                      ? 'Разрешите доступ к камере в настройках Android.'
-                      : 'Камера недоступна. Закройте её и попробуйте снова.',
-                  textAlign: TextAlign.center,
+                  ? 'Разрешите доступ к камере в настройках Android.'
+                  : 'Камера недоступна. Закройте её и попробуйте снова.';
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child:
+                      buildError?.call(message) ??
+                      Text(message, textAlign: TextAlign.center),
                 ),
-              ),
-            ),
+              );
+            },
             overlayBuilder: (context, constraints) => IgnorePointer(
               child: CustomPaint(
                 painter: _ScanFrame(frame, showScanLine: !cellQr),
