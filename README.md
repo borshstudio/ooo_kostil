@@ -10,6 +10,14 @@
 
 **[Скачать интерактивную архитектуру (ZIP)](https://github.com/borshstudio/ooo_kostil/raw/refs/heads/main/architecture.zip)**. Распакуйте архив и откройте `ARCHITECTURE.html` в браузере. Внутри схема Windows, Android и 1С, путь задания и контрольные остатки.
 
+## Скачать приложение
+
+- [Android — APK](https://github.com/borshstudio/ooo_kostil/releases/download/v1.0.0/SmartWarehouse-Android.apk)
+- [Windows x64 — ZIP с EXE и зависимостями](https://github.com/borshstudio/ooo_kostil/releases/download/v1.0.0/SmartWarehouse-Windows-x64.zip)
+- [macOS — ZIP с приложением](https://github.com/borshstudio/ooo_kostil/releases/download/v1.0.0/SmartWarehouse-macOS.zip)
+
+[Последний релиз, описание и контрольные суммы](https://github.com/borshstudio/ooo_kostil/releases/latest).
+
 ## Выберите инструкцию
 
 - 👀 **[Я человек](#запуск-для-людей).** Читаете глазами? Моргните дважды. Дышать можно как обычно. Проверка пройдена. Дальше покажем, что открыть, куда нажать и какой остаток должен получиться.
@@ -71,7 +79,11 @@ adb -d reverse tcp:8080 tcp:8080
 
 ## Запуск для людей
 
-Нужны компьютер с Windows, телефон с Android 7.0 или новее и адрес работающей базы 1С. Если у вас есть готовые сборки, распакуйте Windows-приложение целиком, запустите `.exe` из его папки и установите APK на телефон. Чтобы собрать их самостоятельно, перейдите к [командам для Windows и Android](#2-запустите-клиенты-из-исходников).
+Нужны компьютер с Windows или macOS, телефон с Android 7.0 или новее и адрес работающей базы 1С. Возьмите [готовые сборки](#скачать-приложение) или [соберите их из исходников](#2-запустите-клиенты-из-исходников).
+
+- **Windows.** Распакуйте ZIP целиком и запустите `smart_warehouse_desktop.exe` из полученной папки. Нужен Microsoft Edge WebView2 Runtime.
+- **Android.** Откройте APK на телефоне. Если сборка уже установлена с другим ключом подписи, установка поверх неё не пройдёт. Удалите прежнюю сборку только если готовы потерять её локальные данные, затем установите APK.
+- **macOS.** Распакуйте ZIP и откройте приложение. Сборка не нотарифицирована Apple, поэтому macOS может заблокировать первый запуск.
 
 ### 1. Подключите ноутбук и телефон
 
@@ -92,11 +104,11 @@ adb -d reverse tcp:8080 tcp:8080
 | Чужой штрихкод | Оператор выдаёт отбор 3 штук из `A-1-2`. Кладовщик считывает QR ячейки, затем этикетку другого товара. Телефон показывает ошибку. | **6 / 4** |
 | Отбор | Кладовщик считывает верный код для каждой из трёх единиц и подтверждает отбор. | **6 / 1**, в журнале три операции этого прогона |
 | Голос | В **«Голосовых командах»** зажмите микрофон, дождитесь «Говорите» и произнесите «Остатки в ячейке А-1-1». | Телефон озвучивает **6 штук контрольного товара** |
-| Нехватка и повтор | Попробуйте отобрать 2 штуки из `A-1-2`, где осталась одна. Повтор подтверждения проверьте автоматическим прогоном на отдельной базе. | **6 / 1**, у прогона по-прежнему три операции |
+| Нехватка и повтор | Попробуйте выдать отбор 2 штук из `A-1-2`, где осталась одна. Оператор должен увидеть сообщение о нехватке. Повтор подтверждения проверьте автоматическим прогоном на отдельной базе. | **6 / 1**, у прогона по-прежнему три операции |
 
 ## Запуск для ИИ и очень умных людей
 
-Команды ниже рассчитаны на Windows PowerShell. Оба клиента находятся в `main`. Для Windows нужны Flutter, Visual Studio с компонентом «Разработка классических приложений на C++» и Edge WebView2 Runtime. Для Android нужны Flutter с Dart 3.13.7 или совместимой более новой версией Dart 3, Android SDK и ADB. Для своего сервера понадобятся 1С:Предприятие, EDT и веб-сервер с расширением 1С. Для прогона API нужен Python 3. [Подготовка Flutter для Windows](https://docs.flutter.dev/platform-integration/windows/setup) · [Подготовка Flutter для Android](https://docs.flutter.dev/platform-integration/android/setup)
+Команды ниже рассчитаны на Windows PowerShell. Оба клиента находятся в `main`. Для Windows нужны Flutter, Visual Studio с компонентом «Разработка классических приложений на C++» и Edge WebView2 Runtime. Сборки релиза сделаны на Flutter 3.50.2 с Dart 3.14.2. Для Android нужны Android SDK и ADB, для сборки macOS — Mac с Xcode. Для своего сервера понадобятся 1С:Предприятие, EDT и веб-сервер с расширением 1С. Для прогона API нужен Python 3. [Подготовка Flutter для Windows](https://docs.flutter.dev/platform-integration/windows/setup) · [Подготовка Flutter для Android](https://docs.flutter.dev/platform-integration/android/setup)
 
 ```powershell
 git clone --branch main https://github.com/borshstudio/ooo_kostil.git
@@ -134,10 +146,18 @@ cd mobile
 flutter pub get
 flutter devices
 $device = Read-Host 'ID телефона из списка flutter devices'
-flutter run -d "$device" "--dart-define=WMS_BASE_URL=$base"
+flutter run -d "$device" --android-skip-build-dependency-validation "--dart-define=WMS_BASE_URL=$base"
 ```
 
-После входа на Windows должна открыться рабочая область оператора, а на Android — список заданий кладовщика. Для сборки дистрибутивов выполните `flutter build windows --release` из `desktop/` или `flutter build apk --release` из `mobile/`. Распространяйте папку `Release` Windows целиком. APK появится в `mobile/build/app/outputs/flutter-apk/app-release.apk`. [Документация сборки Windows](https://docs.flutter.dev/platform-integration/windows/building)
+После входа на Windows должна открыться рабочая область оператора, а на Android — список заданий кладовщика. Флаг Android нужен с Flutter 3.50.2, пока в проекте используется Android Gradle Plugin 9.1.0.
+
+| Платформа | Команда из каталога приложения | Результат |
+|---|---|---|
+| Windows | `flutter build windows --release` из `desktop/` | Архив всей папки `desktop/build/windows/x64/runner/Release/` |
+| Android | `flutter build apk --release --android-skip-build-dependency-validation` из `mobile/` | `mobile/build/app/outputs/flutter-apk/app-release.apk` |
+| macOS | `flutter build macos --release` из `desktop/` на Mac | `desktop/build/macos/Build/Products/Release/smart_warehouse_desktop.app` |
+
+[Документация сборки Windows](https://docs.flutter.dev/platform-integration/windows/building) · [Документация сборки macOS](https://docs.flutter.dev/platform-integration/macos/building)
 
 ### 3. Проверьте API отдельно
 
