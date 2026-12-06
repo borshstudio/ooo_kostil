@@ -259,9 +259,16 @@ try {
     await click(action(1, 'login'));
     await waitFrame(3);
     await waitText('#dashboard-stats', '40');
-    await click('#dashboard-stats [data-section="today"]');
+    await click('#dashboard-stats [data-section="active"]');
+    await waitFrame(5);
+    assert.equal(await inspect(q('#ordTabs [aria-pressed=true]') + '.dataset.v'), 'active');
+    await click('#frame5 [data-nav="3"]');
     await waitFrame(3);
-    assert.equal(await inspect(q('#dashboard-period') + '.value'), 'today');
+    await click('#dashboard-stats [data-section="done"]');
+    await waitFrame(5);
+    assert.equal(await inspect(q('#ordTabs [aria-pressed=true]') + '.dataset.v'), 'done');
+    await click('#frame5 [data-nav="3"]');
+    await waitFrame(3);
     assert.equal(await inspect(q('#dashboard-journal') + '.open'), true);
     assert.deepEqual(await inspect('[...document.querySelectorAll(".analytics-grid article")].map(article => article.id)'), ['analytics-zones', 'analytics-tasks']);
     await waitText('#analytics-zone-rows', 'из 20');
@@ -441,14 +448,13 @@ try {
     console.log('PASS login, dashboard, product catalog, map geometry, keyboard and pointer choices, stock and connection recovery');
 
     const draftFromVoice = async command => {
-      await click(action(8, 'voice-task'));
-      await set('#voice-command', command, 'input');
-      await click(action(8, 'apply-voice'));
-      await until('Voice dialog did not close: ' + command, async () => {
-        const error = await read('#voice-error');
-        if (error) throw new Error(error);
-        return inspect('!document.querySelector("#voice-title").closest(".modal-wrap").classList.contains("show")');
-      });
+      assert.equal(await inspect(q(action(8, 'voice-task')) + ' === null'), true);
+      // Exercise the assistant's text input without recording from a microphone.
+      await inspect(q('.voice-assistant') + '.hidden = false');
+      await set('#assistant-command', command, 'input');
+      await click('.assistant-input button[type=submit]');
+      await until('Assistant did not fill the form: ' + command,
+        () => inspect(q('.voice-assistant') + '.hidden'));
     };
     const value = selector => inspect(q(selector) + '.value');
     const openForm = async () => {

@@ -44,8 +44,8 @@ function renderDashboard() {
     op.type === 'Отбор' && op.quantity > 0 && reserve.has(op.from) &&
     Date.parse(op.completedAt) >= Date.now() - 7 * dayMs).length : null;
   dash('stats').innerHTML = [
-    statLink('Открытые задания',open?.length,'tasks'),
-    statLink('Операции сегодня',today?.length,'today'),
+    statLink('Открытые задания',open?.length,'active'),
+    statLink('Операции сегодня',today?.length,'done'),
     statLink('Свободные ячейки',cells ? cells.length - occupied : null,'zones'),
     statLink('Отборы из резерва · 7 дней',reservePicks),
   ].join('');

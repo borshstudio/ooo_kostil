@@ -89,11 +89,34 @@ async function finishAssistantCapture(cancel = false) {
   }
 }
 
-function assistantRows(title, rows, empty) {
+function assistantRows(title, rows, empty, {address, addresses = false} = {}) {
   assistantStatus.textContent = '';
-  setAssistantAnswer(`<h3>${esc(title)}</h3>${rows.length ? `<ul>
-    ${rows.map(([label, quantity]) => `<li><span>${esc(label)}</span><strong>${formatCount(quantity)} шт.</strong></li>`).join('')}
+  setAssistantAnswer(`<div class="assistant-answer-head"><h3>${esc(title)}</h3>
+    ${address ? `<button class="btn ghost" type="button" data-assistant-cell="${esc(address)}">Открыть на карте</button>` : ''}
+    </div>${rows.length ? `<ul>
+    ${rows.map(([label, quantity]) => {
+      const contents = `<span>${esc(label)}</span><strong>${formatCount(quantity)} шт.</strong>`;
+      return addresses
+        ? `<li class="assistant-map-result"><button class="btn ghost assistant-map-row" type="button"
+          data-assistant-cell="${esc(label)}" aria-label="Открыть на карте ячейку ${esc(label)} · ${formatCount(quantity)} шт.">${contents}</button></li>`
+        : `<li>${contents}</li>`;
+    }).join('')}
   </ul>` : `<p>${esc(empty)}</p>`}`);
+}
+
+async function openAssistantCell(address) {
+  if (!connected || submitting || rollbackRunning) return;
+  const revision = assistantRevision;
+  if (S.active !== 7) go(7);
+  if (!allCells.some(cell => cell.address === address)) await refresh();
+  if (!connected || S.active !== 7 || revision !== assistantRevision) return;
+  if (!allCells.some(cell => cell.address === address)) {
+    assistantStatus.textContent = `Ячейка ${address} отсутствует на карте склада.`;
+    return;
+  }
+  selectCell(address, true);
+  closeVoiceAssistant();
+  byId('mapViewport').focus({preventScroll:true});
 }
 
 function offerAssistantChoices(result) {
@@ -115,12 +138,13 @@ async function resolveAssistantMatch(result, match, isCurrent) {
     if (!isCurrent()) return;
     const total = items.filter(item => item.productId === match.id && item.quantity > 0)
       .reduce((sum, item) => sum + item.quantity, 0);
-    assistantRows(`${match.name} · ${result.address}`, [['Остаток', total]], '');
+    assistantRows(`${match.name} · ${result.address}`, [['Остаток', total]], '', {address:result.address});
   } else {
     const stock = await positiveStock(match.id);
     if (!isCurrent()) return;
     const total = [...stock.values()].reduce((sum, quantity) => sum + quantity, 0);
-    assistantRows(`${match.name} · всего ${formatCount(total)} шт.`, [...stock], 'Товара сейчас нет в доступных ячейках.');
+    assistantRows(`${match.name} · всего ${formatCount(total)} шт.`, [...stock],
+      'Товара сейчас нет в доступных ячейках.', {addresses:true});
   }
 }
 
@@ -141,7 +165,7 @@ async function runAssistantCommand(text) {
       const items = await callHost('cell', {address:result.address});
       if (!isCurrent()) return;
       assistantRows(`Ячейка ${result.address}`, items.filter(item => item.quantity > 0)
-        .map(item => [item.name, item.quantity]), 'Ячейка пуста.');
+        .map(item => [item.name, item.quantity]), 'Ячейка пуста.', {address:result.address});
     } else if (result.matches.length === 1) {
       await resolveAssistantMatch(result, result.matches[0], isCurrent);
     } else {
@@ -158,6 +182,11 @@ assistantPanel.querySelector('form').addEventListener('submit', event => {
   if (text && !assistantCapture && !assistantFinishing) void runAssistantCommand(text);
 });
 assistantAnswer.addEventListener('click', async event => {
+  const cellLink = event.target.closest('[data-assistant-cell]');
+  if (cellLink) {
+    await openAssistantCell(cellLink.dataset.assistantCell);
+    return;
+  }
   const button = event.target.closest('[data-assistant-index]');
   const match = assistantChoice?.matches[Number(button?.dataset.assistantIndex)];
   if (!match) return;

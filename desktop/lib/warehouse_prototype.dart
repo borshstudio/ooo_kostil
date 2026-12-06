@@ -392,12 +392,6 @@ $voiceAssistant
               'completedAt': operation.completedAt.toIso8601String(),
             },
         ];
-      case 'voiceTask':
-        return _voiceDrafts(
-          api,
-          data['text'] as String,
-          data['source'] as String?,
-        );
       case 'voiceAssistant':
         final text = data['text'] as String;
         final address = voiceLookupCell(text);

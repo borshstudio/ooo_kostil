@@ -171,7 +171,6 @@ function disconnect() {
   clearTimeout(catalogAmountTimer);
   catalogAmountTimer = null;
   catalogLimit = catalogPageSize;
-  hideVoice();
   discardTaskDraft();
   resetFormProductScope();
   chosenAddress = chosenZone = null;
@@ -965,10 +964,6 @@ sourceStatus.id = 'source-stock-status';
 sourceStatus.className = 'source-stock-status';
 sourceStatus.setAttribute('role', 'status');
 byId('live-from').parentElement.append(sourceStatus);
-const taskFormTools = document.createElement('div');
-taskFormTools.className = 'tabs task-tools';
-taskFormTools.innerHTML = '<button class="btn ghost" type="button" data-act="voice-task">Заполнить голосом</button>';
-orderFields.before(taskFormTools);
 const placementButton = orderFields.querySelector('[data-act=placement-task]');
 const adviceBox = document.createElement('div');
 adviceBox.className = 'total placement-advice';
@@ -978,34 +973,13 @@ body(8).querySelector('.formactions').before(adviceBox);
 const formNotice = document.createElement('p');
 formNotice.className = 'dashnotice';
 formNotice.setAttribute('role', 'status');
-taskFormTools.before(formNotice);
+orderFields.before(formNotice);
 const formBack = body(8).querySelector('.backlink');
 const formCancel = body(8).querySelector('.formactions [data-act=ord-back]');
 formCancel.dataset.act = 'discard-task';
 formCancel.parentElement.prepend(formCancel);
-const voiceDialog = document.createElement('div');
-voiceDialog.className = 'modal-wrap';
-voiceDialog.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="voice-title">
-  <div class="mhead"><h3 id="voice-title">Голосовой ввод</h3><button class="xbtn" data-act="close-voice" aria-label="Закрыть">${ic('x')}</button></div>
-  <label class="fl" for="voice-command">Команда</label>
-  <textarea class="inp" id="voice-command" aria-describedby="voice-help"></textarea>
-  <p class="voice-help" id="voice-help">${isMacOS
-    ? 'Включите «Диктовку» в настройках клавиатуры macOS и нажмите её сочетание клавиш в поле. Команду можно ввести вручную.'
-    : 'Нажмите Win + H и продиктуйте команду. Можно ввести её вручную.'}<br>
-    Пример: «Разместить десять коробок упаковочных в А один один».</p>
-  <p class="dashnotice" id="voice-error" role="status"></p>
-  <div id="voice-matches" class="voice-matches" hidden>
-    <p id="voice-matches-label">Выберите товар</p>
-    <ul class="scroll" aria-labelledby="voice-matches-label"></ul>
-  </div>
-  <div class="mfoot"><button class="btn" data-act="apply-voice">Заполнить форму</button><button class="btn ghost" data-act="close-voice">Отмена</button></div>
-</div>`;
-body(8).append(voiceDialog);
 let suggestion = null;
 let adviceRevision = 0;
-let readingVoice = false;
-let voiceRevision = 0;
-let voiceMatches = [];
 let draftDirty = false;
 let formOrigin = 5;
 let preferredTaskProduct = '';
@@ -1189,86 +1163,6 @@ byId('live-to').addEventListener('change', resetAdvice);
 byId('live-qty').addEventListener('input', resetAdvice);
 updateAddressFields();
 
-function hideVoice() {
-  if (voiceDialog.classList.contains('show') && S.active === 8) {
-    taskFormTools.querySelector('[data-act=voice-task]').focus();
-  }
-  voiceRevision++;
-  voiceDialog.classList.remove('show');
-  byId('voice-error').textContent = '';
-  showVoiceMatches([]);
-}
-function showVoice() {
-  byId('voice-command').value = '';
-  voiceDialog.classList.add('show');
-  byId('voice-command').focus();
-}
-handleDialogKeys(voiceDialog, hideVoice);
-byId('voice-command').addEventListener('input', () => {
-  voiceRevision++;
-  byId('voice-error').textContent = '';
-  showVoiceMatches([]);
-});
-voiceDialog.addEventListener('keydown', event => {
-  if (event.key === 'Enter' && event.ctrlKey) {
-    event.preventDefault();
-    void applyVoice();
-  }
-});
-voiceDialog.addEventListener('click', event => {
-  if (event.target === voiceDialog) hideVoice();
-});
-
-function showVoiceMatches(matches) {
-  voiceMatches = matches;
-  const panel = byId('voice-matches');
-  panel.hidden = !matches.length;
-  const list = panel.querySelector('ul');
-  list.innerHTML = matches.map((item, index) => {
-    const sameName = matches.some(other => other !== item && other.name === item.name);
-    const detail = sameName ? item.barcode || item.category : item.category;
-    return `<li><button type="button" class="btn ghost" data-act="choose-voice-product" data-index="${index}">
-      <span>${esc(item.name)}</span>${detail ? `<small>${esc(detail)}</small>` : ''}
-    </button></li>`;
-  }).join('');
-}
-
-async function runVoiceRequest(work) {
-  if (readingVoice) return;
-  const revision = voiceRevision;
-  const isCurrent = () => revision === voiceRevision && S.active === 8;
-  readingVoice = true;
-  const apply = voiceDialog.querySelector('[data-act=apply-voice]');
-  apply.disabled = true;
-  byId('voice-error').textContent = '';
-  try {
-    await work(isCurrent);
-  } catch (error) {
-    if (isCurrent()) byId('voice-error').textContent = error.message;
-  } finally {
-    readingVoice = false;
-    apply.disabled = false;
-  }
-}
-
-function applyVoice() {
-  const text = byId('voice-command').value.trim();
-  if (!text) {
-    byId('voice-error').textContent = 'Произнесите или введите команду.';
-    return;
-  }
-  return runVoiceRequest(async isCurrent => {
-    const matches = await callHost('voiceTask', {text, source:formSource() || formCell});
-    if (!isCurrent()) return;
-    if (matches.length === 1) {
-      await fillVoiceDraft(matches[0], isCurrent);
-    } else {
-      showVoiceMatches(matches);
-      byId('voice-matches').querySelector('button')?.focus();
-    }
-  });
-}
-
 async function fillVoiceDraft(draft, isCurrent) {
   const address = draft.type === 'PUTAWAY' ? '' : draft.from || formCell;
   const items = await readFormProducts(address);
@@ -1289,7 +1183,6 @@ async function fillVoiceDraft(draft, isCurrent) {
       : 'Товар больше недоступен в каталоге.');
   }
   draftDirty = true;
-  hideVoice();
   if (draft.quantity == null && byId('live-order-product').value) {
     byId('live-qty').focus({preventScroll:true});
   }
@@ -1319,7 +1212,7 @@ async function requestPlacement() {
     }
     suggestion = result.address;
     adviceBox.innerHTML = `<div><b>${esc(result.address)}</b><br>
-      ${esc(result.basis)}<br>${esc(result.reason)}<br>Посещений по модели: ${result.visits} · невыполненных заданий: ${result.missed}</div>
+      ${esc(result.basis)}<br>${esc(result.reason)}</div>
       <button class="btn ghost" type="button" data-act="apply-placement">Выбрать</button>`;
   } catch (error) {
     if (revision === adviceRevision) {
@@ -1417,7 +1310,6 @@ function loadFormProducts(reload = false) {
 }
 
 function openForm(address) {
-  hideVoice();
   if (draftDirty) {
     formNotice.textContent = 'Восстановлен черновик задания.';
     if (address) {
@@ -1461,7 +1353,7 @@ createOrder = async function () {
   const to = type === 'PICK' ? null : byId('live-to').value;
   if (!validateTask({productId, quantity, from, to})) return;
   submitting = orderSubmit.disabled = true;
-  orderFields.inert = taskFormTools.inert = true;
+  orderFields.inert = true;
   orderSubmit.textContent = 'Создаём задание…';
   const currentSession = session;
   const urgent = urgentField.checked;
@@ -1497,7 +1389,7 @@ createOrder = async function () {
     submitting = false;
     orderSubmit.disabled = byId('live-order-product').options.length <= 1;
     orderSubmit.textContent = 'Создать задание';
-    orderFields.inert = taskFormTools.inert = false;
+    orderFields.inert = false;
   }
 };
 
@@ -1635,7 +1527,6 @@ go = function (id) {
   if (previous === 5 && id !== 5) closeTaskFilter();
   if (previous === 12 && id !== 12 && !rollbackRunning) resetRollbackForm();
   if (previous === 8 && id !== 8) {
-    hideVoice();
     resetAdvice();
   }
   if (previous === 7 && id !== 7) {
@@ -1819,15 +1710,6 @@ world.addEventListener('click', event => {
     consume();
     if (action === 'discard-task') discardTaskDraft();
     go(formOrigin);
-  } else if (['voice-task', 'close-voice', 'apply-voice', 'choose-voice-product'].includes(action)) {
-    consume();
-    if (action === 'voice-task') showVoice();
-    if (action === 'close-voice') hideVoice();
-    if (action === 'apply-voice') void applyVoice();
-    if (action === 'choose-voice-product') {
-      const draft = voiceMatches[Number(target.dataset.index)];
-      if (draft) void runVoiceRequest(isCurrent => fillVoiceDraft(draft, isCurrent));
-    }
   } else if (action === 'placement-task' || action === 'apply-placement') {
     consume();
     if (action === 'placement-task') void requestPlacement();

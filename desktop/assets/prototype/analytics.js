@@ -16,14 +16,10 @@ function statLink(label, amount, section) {
 }
 
 function showAnalytics(section) {
-  if (section === 'today') {
-    const journal = dash('journal');
-    journal.open = true;
-    const period = dash('period');
-    period.value = 'today';
-    period.dispatchEvent(new Event('change'));
-    journal.scrollIntoView({block:'start'});
-    journal.querySelector('summary').focus({preventScroll:true});
+  if (section === 'active' || section === 'done') {
+    S.ordTab = section;
+    renderOrders();
+    go(5);
     return;
   }
   analytics('zone').value = '';
